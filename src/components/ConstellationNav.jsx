@@ -31,6 +31,9 @@ export default function ConstellationNav({
   onSelectScene,
   minimal = false,
 }) {
+  // Hidden cleanly for a pure distraction-free cinema experience (toggle via content.js)
+  if (!CONTENT.features.showNavigationChrome) return null;
+
   // Subtle wave y-offsets so the dots draw a true romantic constellation
   const starOffsets = [4, -4, 3, -5, 2, -4, 4, -3, 2];
 

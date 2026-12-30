@@ -48,6 +48,7 @@ export const CONTENT = {
     enableResumeLastScene: true,
     enableSubtleSfx: true,
     enableAutoAdvance: true,
+    showNavigationChrome: false,
     hintDelaySeconds: 8,
   },
 
