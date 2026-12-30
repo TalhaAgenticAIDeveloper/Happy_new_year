@@ -656,29 +656,16 @@ export default function Scene1Universe({
         {/* Background Canvas 2D: pulled dust + exploding galaxies/nebulae/3D stars */}
         <canvas ref={canvasRef} className="pointer-events-none fixed inset-0 z-10 h-full w-full" />
 
-        {/* Subtle velvet base + visible intertwined-hands photo emerging only after universe birth */}
+        {/* Subtle velvet base emerging only after universe birth (background photo starts from Scene 2 onwards) */}
         <motion.div
           animate={{ opacity: born ? 1 : 0 }}
           transition={{ duration: 1.6, ease: 'easeOut' }}
           className="pointer-events-none fixed inset-0 z-10 overflow-hidden"
-        >
-          {CONTENT.media?.backgroundPhoto && (
-            <img
-              src={CONTENT.media.backgroundPhoto}
-              alt=""
-              aria-hidden="true"
-              className="absolute inset-0 h-full w-full scale-105 object-cover object-center"
-              style={{ opacity: 0.52, filter: 'blur(1.2px) saturate(1.02) brightness(0.84)' }}
-            />
-          )}
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(circle at 50% 45%, rgba(62, 24, 96, 0.34), rgba(14, 5, 28, 0.54) 56%, rgba(4, 1, 10, 0.72) 100%)',
-            }}
-          />
-        </motion.div>
+          style={{
+            background:
+              'radial-gradient(circle at 50% 45%, rgba(62, 24, 96, 0.4), rgba(14, 5, 28, 0.68) 56%, rgba(4, 1, 10, 0.86) 100%)',
+          }}
+        />
 
         {/* Hidden golden star #1 stays quietly in the cosmos after birth */}
         {born && (

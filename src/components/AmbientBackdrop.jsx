@@ -46,15 +46,15 @@ export default function AmbientBackdrop({ sceneIndex }) {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#070312]">
-      {/* Clearly visible yet dreamy intertwined-hands photo behind EVERY scene */}
-      {bgPhoto && (
+      {/* Background photo appears ONLY after Scene 1 (scenes 2..9), never during loading or opening */}
+      {bgPhoto && sceneIndex > 0 && (
         <img
           src={bgPhoto}
           alt=""
           aria-hidden="true"
           className="absolute inset-0 h-full w-full scale-105 object-cover object-center transition-opacity duration-1000"
           style={{
-            opacity: sceneIndex === 0 ? 0.42 : sceneIndex === 7 ? 0.46 : 0.62,
+            opacity: sceneIndex === 7 ? 0.46 : 0.62,
             filter: 'blur(1.2px) saturate(1.04) brightness(0.88)',
           }}
         />
