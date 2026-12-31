@@ -620,16 +620,19 @@ class AudioEngine {
    */
   startHoldZoom(onEnded) {
     if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
-    this.unlock();
+    this.preload();
+    this.ensureContext();
 
+    // Play press_and_hold.wav FIRST directly inside the user gesture for maximum iOS/browser reliability
     if (this.holdEl && !this.holdFailed) {
       try {
+        this.holdEl.muted = false;
         this.holdEl.onended = () => {
           onEnded?.();
         };
         this.holdEl.pause();
         this.holdEl.currentTime = 0;
-        this.holdEl.volume = 0.85;
+        this.holdEl.volume = 0.95;
         const p = this.holdEl.play();
         if (p && typeof p.catch === 'function') {
           p.catch(() => {
@@ -637,12 +640,15 @@ class AudioEngine {
             this._startSynthHoldZoom();
           });
         }
+        // Unlock secondary tracks silently right after starting the hold sound
+        this.unlock();
         return;
       } catch {
         this.holdFailed = true;
       }
     }
 
+    this.unlock();
     this._startSynthHoldZoom();
   }
 

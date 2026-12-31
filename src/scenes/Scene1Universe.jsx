@@ -118,10 +118,9 @@ export default function Scene1Universe({
     []
   );
 
-  // Hold progress loop (fills over 3s, shrinks smoothly back if released early)
+  // Hold progress loop (fills over press_and_hold.wav duration, shrinks smoothly back if released early)
   useEffect(() => {
     if (stage !== 'dark' && stage !== 'ready') return;
-    if (reduced) return;
 
     let rafId = null;
     let last = performance.now();
@@ -135,7 +134,7 @@ export default function Scene1Universe({
       if (holdingRef.current) {
         const timerNext = Math.min(1, p + dt / HOLD_DURATION_MS);
         p = audioEngine.getHoldProgress(timerNext);
-        if (navigator.vibrate && now - lastVibRef.current > Math.max(110, 420 - p * 310)) {
+        if (!reduced && navigator.vibrate && now - lastVibRef.current > Math.max(110, 420 - p * 310)) {
           lastVibRef.current = now;
           try {
             navigator.vibrate(14 + Math.round(p * 18));
@@ -163,7 +162,7 @@ export default function Scene1Universe({
         audioEngine.updateHoldZoom(p);
       }
 
-      if (shakeWrapRef.current) {
+      if (!reduced && shakeWrapRef.current) {
         if (p > 0.06 && (holdingRef.current || stageRef.current === 'ready')) {
           const amp = holdingRef.current ? p * 3.8 : 1.1;
           const jx = Math.sin(now * 0.075) * amp;
@@ -226,10 +225,6 @@ export default function Scene1Universe({
     if (e.button !== undefined && e.button !== 0) return;
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
     setMissedTapCue(0);
-    if (reduced && stage === 'dark') {
-      triggerBirthSequence();
-      return;
-    }
     if (stage === 'dark' || stage === 'ready') {
       holdingRef.current = true;
       setIsHolding(true);
@@ -723,8 +718,8 @@ export default function Scene1Universe({
                 className="pointer-events-auto relative flex h-36 w-36 cursor-pointer items-center justify-center rounded-full focus:outline-none"
                 style={{ touchAction: 'none' }}
               >
-                {!reduced && (
-                  <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90 overflow-visible">
+                {/* Always show the hold ring so press_and_hold.wav progress is crystal clear */}
+              <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90 overflow-visible">
                     <circle
                       cx="64"
                       cy="64"
@@ -755,7 +750,6 @@ export default function Scene1Universe({
                       </linearGradient>
                     </defs>
                   </svg>
-                )}
 
                 <motion.div
                   animate={
@@ -838,7 +832,7 @@ export default function Scene1Universe({
                           }
                           className="font-handwritten text-[26px] text-[#f5d8a8] sm:text-[28px]"
                         >
-                          {reduced ? 'Ek tap... aur jadoo dekho ❤️' : 'Ise tham lo... aur jadoo dekho ❤️'}
+                          Ise tham lo... aur jadoo dekho ❤️
                         </motion.p>
                       )}
                     </motion.div>
