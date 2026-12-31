@@ -42,8 +42,8 @@ export const CONTENT = {
     musicVolume: 0.42,
     secondSceneVolume: 0.58,
     fireworkVolume: 0.62,
-    writingVolume: 0.52,
-    letterMusicVolume: 0.19,
+    writingVolume: 1.0,
+    letterMusicVolume: 0.13,
   },
 
   // === FEATURE SWITCHES ===
