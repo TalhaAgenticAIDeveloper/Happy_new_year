@@ -39,6 +39,7 @@ function buildHeartCssClip(cx, cy, scale) {
 export default function Scene1Universe({
   isPaused,
   onStartMusic,
+  onStartThemeAfterBlast,
   onEnter,
   onPortalMount,
   scene2LayerRef,
@@ -216,6 +217,8 @@ export default function Scene1Universe({
     stageTimersRef.current.forEach(clearTimeout);
     stageTimersRef.current = [
       setTimeout(() => setStage('name'), reduced ? 500 : 2100),
+      // Always wait for after_first_scene.wav (4.8s) to wrap up before fading in theme.mp3!
+      setTimeout(() => onStartThemeAfterBlast?.(), 4400),
       setTimeout(() => setStage('moon'), reduced ? 1200 : 4900),
       setTimeout(() => setStage('line1'), reduced ? 2000 : 7200),
       setTimeout(() => setStage('line2'), reduced ? 4800 : 12200),

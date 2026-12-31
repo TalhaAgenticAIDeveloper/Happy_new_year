@@ -101,11 +101,12 @@ export default function App() {
       setPortalScene2Mounted(false);
     }
 
-    // STRICT RULE: theme.mp3 NEVER plays on Scene 1 (sceneIndex === 0).
-    // It starts strictly from Scene 2 onwards (scenes 2–9) and stops cleanly at the end of Scene 9!
+    // Only pause theme.mp3 on initial dark opening before the star blast finishes!
     if (sceneIndex === 0) {
-      audioEngine.stopAfterFirstScene();
-      audioEngine.setPaused(true);
+      if (!audioEngine.enabled) {
+        audioEngine.stopAfterFirstScene();
+        audioEngine.setPaused(true);
+      }
     } else if (soundChoice !== 'off') {
       audioEngine.stopAfterFirstScene();
       if (!audioEngine.enabled) {
@@ -130,8 +131,10 @@ export default function App() {
 
     const onVisibility = () => {
       const hidden = document.visibilityState === 'hidden';
-      // Never auto-resume theme.mp3 while on Scene 1 or after the finale ended!
-      audioEngine.setPaused(hidden || isPaused || sceneIndex === 0 || audioEngine.ended);
+      // Stay silent on initial dark opening; resume smoothly once theme.mp3 has begun!
+      audioEngine.setPaused(
+        hidden || isPaused || (sceneIndex === 0 && !audioEngine.enabled) || audioEngine.ended
+      );
       if (!hidden && CONTENT.features.enableWakeLock) {
         requestWakeLock();
       }
@@ -197,17 +200,30 @@ export default function App() {
   }, []);
 
   const handleStartMusicFromBirth = useCallback(() => {
-    // Only unlock audio on Scene 1 so theme.mp3 starts cleanly on Scene 2!
+    // Only unlock audio on star release so after_first_scene.wav plays cleanly first
     audioEngine.unlock();
   }, []);
 
-  const handleEnterUniverse = useCallback(() => {
-    // Stop after_first_scene tail & strictly start theme.mp3 from 0:00 right as Scene 2 opens!
-    audioEngine.stopAfterFirstScene();
-    if (soundChoice !== 'off') {
+  const handleStartThemeAfterBlast = useCallback(() => {
+    if (soundChoice === 'off') return;
+    if (!audioEngine.enabled) {
       audioEngine.enableWithMusic({ restart: true });
       setSoundChoice('on');
       setIsMuted(false);
+    }
+  }, [soundChoice]);
+
+  const handleEnterUniverse = useCallback(() => {
+    // Keep theme.mp3 flowing seamlessly into Scene 2 without restarting!
+    audioEngine.stopAfterFirstScene();
+    if (soundChoice !== 'off') {
+      if (!audioEngine.enabled) {
+        audioEngine.enableWithMusic({ restart: true });
+        setSoundChoice('on');
+        setIsMuted(false);
+      } else {
+        audioEngine.setPaused(false);
+      }
     }
     // Unclip & unpause the ALREADY MOUNTED Scene 2 — zero remount, zero flicker!
     if (scene2PortalLayerRef.current) {
@@ -364,6 +380,7 @@ export default function App() {
                   <Scene1Universe
                     isPaused={isPaused}
                     onStartMusic={handleStartMusicFromBirth}
+                    onStartThemeAfterBlast={handleStartThemeAfterBlast}
                     onEnter={handleEnterUniverse}
                     onPortalMount={setPortalScene2Mounted}
                     scene2LayerRef={scene2PortalLayerRef}
