@@ -101,10 +101,23 @@ export default function App() {
       setPortalScene2Mounted(false);
     }
 
+    // Start theme.mp3 ONLY starting from Scene 2 onwards (and keep looping softly across all scenes 2–9!)
+    if (sceneIndex >= 1 && soundChoice !== 'off') {
+      if (!audioEngine.enabled) {
+        audioEngine.enableWithMusic();
+        setSoundChoice('on');
+        setIsMuted(false);
+      } else {
+        audioEngine.setPaused(false);
+      }
+    } else if (sceneIndex === 0) {
+      audioEngine.setPaused(true);
+    }
+
     // Subtle music ducking during intimate letter scenes (Scene 3 Letter & Final Letter)
     const isLetter = sceneIndex === 2 || sceneIndex === 8;
     audioEngine.setDucked(isLetter);
-  }, [sceneIndex]);
+  }, [sceneIndex, soundChoice]);
 
   // Wake Lock API + pause gracefully when the browser tab/WhatsApp view hides
   useEffect(() => {
@@ -180,11 +193,9 @@ export default function App() {
   }, []);
 
   const handleStartMusicFromBirth = useCallback(() => {
-    if (soundChoice === 'off') return;
-    audioEngine.enableWithMusic();
-    setSoundChoice('on');
-    setIsMuted(false);
-  }, [soundChoice]);
+    // Only unlock audio on Scene 1 so theme.mp3 starts cleanly on Scene 2!
+    audioEngine.unlock();
+  }, []);
 
   const handleEnterUniverse = useCallback(() => {
     if (soundChoice === null) {

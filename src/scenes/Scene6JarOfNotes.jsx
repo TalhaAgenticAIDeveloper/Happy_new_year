@@ -13,7 +13,7 @@ const DURATIONS = {
   note: 950,
   goodbye: 1200,
   ending: 1600,
-  crack: 5200, // slow suspenseful cracks + recoil jolts + intense final shake before shatter!
+  crack: 4300, // synced directly to /music/jar_breaks.wav (4.719s total with shatter!)
   shatter: 420, // snap straight out of the burst flash directly into Happy New Year!
 };
 
@@ -173,6 +173,7 @@ export default function Scene6JarOfNotes({
     noteRecorded: false,
     crackStage: 0,
     shatterTriggered: false,
+    usingJarWav: false,
     trailTick: 0,
     // Relative coords inside the 204x244 glass body
     starStart: { x: 102, y: 175 },
@@ -475,11 +476,12 @@ export default function Scene6JarOfNotes({
         st.duration = reduced ? 900 : DURATIONS.crack;
         st.crackStage = 1;
         setCrackStage(1);
-        audioEngine.playGlassCrack();
+        st.usingJarWav = audioEngine.playJarBreakSound();
+        if (!st.usingJarWav) audioEngine.playGlassCrack();
       } else if (nextPhase === 'shatter') {
         st.duration = reduced ? 650 : DURATIONS.shatter;
         st.shatterTriggered = true;
-        audioEngine.playGlassShatter();
+        if (!st.usingJarWav) audioEngine.playGlassShatter();
         spawnGlassShatter();
         if (shatterFlashRef.current) {
           shatterFlashRef.current.style.opacity = '0.95';
@@ -635,7 +637,7 @@ export default function Scene6JarOfNotes({
           if (nextCrack !== st.crackStage) {
             st.crackStage = nextCrack;
             setCrackStage(nextCrack);
-            audioEngine.playGlassCrack();
+            if (!st.usingJarWav) audioEngine.playGlassCrack();
           }
 
           if (!reduced && jarWrap) {
@@ -859,6 +861,10 @@ export default function Scene6JarOfNotes({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      // Only stop jar_breaks.wav early if user leaves before shatter finishes
+      if (stateRef.current.phase !== 'shatter') {
+        audioEngine.stopJarBreakSound();
+      }
       jarParticlesRef.current = [];
       skyParticlesRef.current = [];
     };

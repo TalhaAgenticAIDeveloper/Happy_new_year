@@ -7,7 +7,7 @@ import { useTabVisible } from '../engine/useViewport.js';
 import { audioEngine } from '../engine/audioEngine.js';
 import HiddenStar from '../components/HiddenStar.jsx';
 
-const HOLD_DURATION_MS = 3000;
+const HOLD_DURATION_MS = 4389; // Exact duration of /music/press_and_hold.wav (4.389s)
 const RING_RADIUS = 54;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
@@ -54,6 +54,7 @@ export default function Scene1Universe({
   const [portalOpening, setPortalOpening] = useState(false);
 
   const missedTimerRef = useRef(null);
+  const stageTimersRef = useRef([]);
   const portalLockedRef = useRef(false);
   const heartBtnRef = useRef(null);
   const heartLabelRef = useRef(null);
@@ -132,7 +133,8 @@ export default function Scene1Universe({
 
       let p = holdRef.current;
       if (holdingRef.current) {
-        p = Math.min(1, p + dt / HOLD_DURATION_MS);
+        const timerNext = Math.min(1, p + dt / HOLD_DURATION_MS);
+        p = audioEngine.getHoldProgress(timerNext);
         if (navigator.vibrate && now - lastVibRef.current > Math.max(110, 420 - p * 310)) {
           lastVibRef.current = now;
           try {
@@ -141,13 +143,15 @@ export default function Scene1Universe({
             // ignore
           }
         }
+        // As soon as press_and_hold.wav completes, fire the dramatic blast & enter next phase automatically!
         if (p >= 1 && stageRef.current === 'dark') {
-          setStage('ready');
           try {
-            navigator.vibrate?.([30, 40, 50]);
+            navigator.vibrate?.([35, 35, 65]);
           } catch {
             // ignore
           }
+          triggerBirthSequence();
+          return;
         }
       } else if (stageRef.current === 'dark' && p > 0) {
         p = Math.max(0, p - dt / 1100);
@@ -156,6 +160,7 @@ export default function Scene1Universe({
       if (Math.abs(p - holdRef.current) > 0.0001) {
         holdRef.current = p;
         setHoldPct(p);
+        audioEngine.updateHoldZoom(p);
       }
 
       if (shakeWrapRef.current) {
@@ -174,39 +179,46 @@ export default function Scene1Universe({
     return () => cancelAnimationFrame(rafId);
   }, [stage, reduced]);
 
-  // Trigger birth sequence directly from release gesture (required for iPhone Safari audio!)
+  // Fires immediately when press_and_hold.wav finishes: plays after_first_scene.wav + huge blast!
   const triggerBirthSequence = () => {
-    onStartMusic?.();
+    if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
+    // Lock synchronously so holdEl.onended + rAF p>=1 can NEVER double-fire!
+    stageRef.current = 'birth';
+    audioEngine.stopHoldZoom(true);
+    onStartMusic?.(); // Unlocks theme.mp3 for Scene 2 without playing it yet!
     holdingRef.current = false;
     setIsHolding(false);
-    setStage('silence');
+    holdRef.current = 1;
+    setHoldPct(1);
 
     if (shakeWrapRef.current) {
       shakeWrapRef.current.style.transform = '';
     }
 
-    setTimeout(() => {
-      birthTimeRef.current = performance.now();
-      setStage('birth');
-      audioEngine.playSoftChime(523.25);
+    // Play after_first_scene.wav right at the dramatic blast!
+    audioEngine.playAfterFirstScene();
+    birthTimeRef.current = performance.now();
+    setStage('birth');
 
-      if (burstFlashRef.current) {
-        burstFlashRef.current.style.transition = 'none';
-        burstFlashRef.current.style.opacity = '1';
-        requestAnimationFrame(() => {
-          if (burstFlashRef.current) {
-            burstFlashRef.current.style.transition = 'opacity 1.5s cubic-bezier(0.22, 1, 0.36, 1)';
-            burstFlashRef.current.style.opacity = '0';
-          }
-        });
-      }
+    if (burstFlashRef.current) {
+      burstFlashRef.current.style.transition = 'none';
+      burstFlashRef.current.style.opacity = '1';
+      requestAnimationFrame(() => {
+        if (burstFlashRef.current) {
+          burstFlashRef.current.style.transition = 'opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1)';
+          burstFlashRef.current.style.opacity = '0';
+        }
+      });
+    }
 
-      setTimeout(() => setStage('name'), reduced ? 500 : 2100);
-      setTimeout(() => setStage('moon'), reduced ? 1200 : 4900);
-      setTimeout(() => setStage('line1'), reduced ? 2000 : 7200);
-      setTimeout(() => setStage('line2'), reduced ? 4800 : 12200);
-      setTimeout(() => setStage('portal'), reduced ? 7200 : 17000);
-    }, reduced ? 150 : 500);
+    stageTimersRef.current.forEach(clearTimeout);
+    stageTimersRef.current = [
+      setTimeout(() => setStage('name'), reduced ? 500 : 2100),
+      setTimeout(() => setStage('moon'), reduced ? 1200 : 4900),
+      setTimeout(() => setStage('line1'), reduced ? 2000 : 7200),
+      setTimeout(() => setStage('line2'), reduced ? 4800 : 12200),
+      setTimeout(() => setStage('portal'), reduced ? 7200 : 17000),
+    ];
   };
 
   const handleStarPointerDown = (e) => {
@@ -221,6 +233,12 @@ export default function Scene1Universe({
     if (stage === 'dark' || stage === 'ready') {
       holdingRef.current = true;
       setIsHolding(true);
+      audioEngine.startHoldZoom(() => {
+        // Exact end of press_and_hold.wav triggers blast + next phase!
+        if (holdingRef.current && stageRef.current === 'dark') {
+          triggerBirthSequence();
+        }
+      });
     }
   };
 
@@ -232,6 +250,7 @@ export default function Scene1Universe({
     }
     holdingRef.current = false;
     setIsHolding(false);
+    audioEngine.stopHoldZoom(false);
   };
 
   const handleOutsideTap = (e) => {
@@ -248,6 +267,8 @@ export default function Scene1Universe({
   useEffect(() => {
     return () => {
       if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
+      stageTimersRef.current.forEach(clearTimeout);
+      audioEngine.stopHoldZoom(false);
       tlRef.current?.kill();
     };
   }, []);
@@ -635,12 +656,14 @@ export default function Scene1Universe({
           else {
             holdingRef.current = false;
             setIsHolding(false);
+            audioEngine.stopHoldZoom(false);
           }
         }
       }}
       onPointerCancel={() => {
         holdingRef.current = false;
         setIsHolding(false);
+        audioEngine.stopHoldZoom(false);
       }}
     >
       <div
@@ -694,6 +717,7 @@ export default function Scene1Universe({
                 onPointerCancel={() => {
                   holdingRef.current = false;
                   setIsHolding(false);
+                  audioEngine.stopHoldZoom(false);
                 }}
                 onContextMenu={(e) => e.preventDefault()}
                 className="pointer-events-auto relative flex h-36 w-36 cursor-pointer items-center justify-center rounded-full focus:outline-none"

@@ -31,6 +31,9 @@ export const CONTENT = {
   // === MEDIA PATHS ===
   media: {
     musicPath: '/music/theme.mp3',
+    holdSoundPath: '/music/press_and_hold.wav',
+    afterFirstSceneSoundPath: '/music/after_first_scene.wav',
+    jarBreaksSoundPath: '/music/jar_breaks.wav',
     backgroundPhoto: '/photos/bg-holding-hands.jpg',
     musicVolume: 0.42,
     letterMusicVolume: 0.19,

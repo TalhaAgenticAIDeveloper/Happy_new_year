@@ -15,13 +15,38 @@ class AudioEngine {
     this.musicEl = null;
     this.musicReady = false;
     this.musicFailed = false;
+    this.holdEl = null;
+    this.holdFailed = false;
+    this.afterFirstEl = null;
+    this.afterFirstFailed = false;
+    this.jarBreakEl = null;
+    this.jarBreakFailed = false;
+    this.unlocked = false;
     this.enabled = false;
     this.muted = false;
+    this.explicitlyMuted = false;
+    this.holdZoomNodes = null;
     this.targetMusicVolume = CONTENT.media.musicVolume;
     this.currentMusicVolume = 0;
     this.ducked = false;
     this.fadeRaf = null;
     this.preloaded = false;
+  }
+
+  _createAudioEl(path, { loop = false, onError } = {}) {
+    if (!path || typeof window === 'undefined') return null;
+    try {
+      const el = new Audio();
+      el.src = path;
+      el.loop = loop;
+      el.preload = 'auto';
+      el.setAttribute('playsinline', '');
+      if (onError) el.addEventListener('error', onError);
+      return el;
+    } catch {
+      onError?.();
+      return null;
+    }
   }
 
   preload() {
@@ -30,25 +55,79 @@ class AudioEngine {
     const path = CONTENT.media.musicPath;
     if (!path) {
       this.musicFailed = true;
-      return;
-    }
-    try {
-      const el = new Audio();
-      el.src = path;
-      el.loop = true;
-      el.preload = 'auto';
-      el.volume = 0;
-      el.setAttribute('playsinline', '');
-      el.addEventListener('canplay', () => {
-        this.musicReady = true;
+    } else {
+      const el = this._createAudioEl(path, {
+        loop: true,
+        onError: () => {
+          this.musicFailed = true;
+        },
       });
-      el.addEventListener('error', () => {
-        this.musicFailed = true;
-      });
-      this.musicEl = el;
-    } catch {
-      this.musicFailed = true;
+      if (el) {
+        el.volume = 0;
+        el.addEventListener('canplay', () => {
+          this.musicReady = true;
+        });
+        this.musicEl = el;
+      }
     }
+
+    // Preload custom scene SFX WAV files
+    this.holdEl = this._createAudioEl(CONTENT.media.holdSoundPath, {
+      loop: false,
+      onError: () => {
+        this.holdFailed = true;
+      },
+    });
+    this.afterFirstEl = this._createAudioEl(CONTENT.media.afterFirstSceneSoundPath, {
+      loop: false,
+      onError: () => {
+        this.afterFirstFailed = true;
+      },
+    });
+    this.jarBreakEl = this._createAudioEl(CONTENT.media.jarBreaksSoundPath, {
+      loop: false,
+      onError: () => {
+        this.jarBreakFailed = true;
+      },
+    });
+  }
+
+  /**
+   * Unlocks Web Audio + HTML5 elements on first real tap/hold so later sounds
+   * (theme.mp3 on Scene 2, after_first_scene.wav, jar_breaks.wav) work on iPhone Safari.
+   */
+  unlock() {
+    this.preload();
+    this.ensureContext();
+    if (this.unlocked) return;
+    this.unlocked = true;
+
+    [this.musicEl, this.afterFirstEl, this.jarBreakEl].forEach((el) => {
+      if (!el) return;
+      try {
+        const prevVol = el.volume;
+        el.muted = true;
+        const p = el.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            el.pause();
+            el.currentTime = 0;
+            el.muted = false;
+            el.volume = prevVol;
+          }).catch(() => {
+            el.muted = false;
+            el.volume = prevVol;
+          });
+        } else {
+          el.pause();
+          el.currentTime = 0;
+          el.muted = false;
+          el.volume = prevVol;
+        }
+      } catch {
+        // Ignore unlock errors gracefully
+      }
+    });
   }
 
   ensureContext() {
@@ -75,6 +154,7 @@ class AudioEngine {
     this.preload();
     this.enabled = true;
     this.muted = false;
+    this.explicitlyMuted = false;
     this.ensureContext();
     this._startMusicElement();
     this._fadeToTarget();
@@ -84,6 +164,7 @@ class AudioEngine {
     this.preload();
     this.enabled = false;
     this.muted = true;
+    this.explicitlyMuted = true;
     this.ensureContext();
     if (this.musicEl && !this.musicEl.paused) {
       this._fadeTo(0, 350, () => {
@@ -98,11 +179,14 @@ class AudioEngine {
     if (this.muted || !this.enabled) {
       this.enabled = true;
       this.muted = false;
+      this.explicitlyMuted = false;
       this._startMusicElement();
       this._fadeToTarget();
       this.playSoftChime();
     } else {
       this.muted = true;
+      this.explicitlyMuted = true;
+      this.stopHoldZoom(false);
       this._fadeTo(0, 350);
     }
     return !this.muted;
@@ -528,6 +612,227 @@ class AudioEngine {
       osc.start(start);
       osc.stop(start + 1.6);
     });
+  }
+
+  /**
+   * Plays /music/press_and_hold.wav synced to star hold.
+   * Stops immediately on early release; falls back to Web Audio swell if WAV fails.
+   */
+  startHoldZoom(onEnded) {
+    if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
+    this.unlock();
+
+    if (this.holdEl && !this.holdFailed) {
+      try {
+        this.holdEl.onended = () => {
+          onEnded?.();
+        };
+        this.holdEl.pause();
+        this.holdEl.currentTime = 0;
+        this.holdEl.volume = 0.85;
+        const p = this.holdEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            this.holdFailed = true;
+            this._startSynthHoldZoom();
+          });
+        }
+        return;
+      } catch {
+        this.holdFailed = true;
+      }
+    }
+
+    this._startSynthHoldZoom();
+  }
+
+  getHoldProgress(fallbackPct) {
+    if (this.holdEl && !this.holdFailed && !this.holdEl.paused && this.holdEl.duration > 0) {
+      return Math.min(1, this.holdEl.currentTime / this.holdEl.duration);
+    }
+    return fallbackPct;
+  }
+
+  _startSynthHoldZoom() {
+    const ctx = this.ensureContext();
+    if (!ctx || this.holdZoomNodes) return;
+
+    const now = ctx.currentTime;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0001, now);
+    masterGain.gain.linearRampToValueAtTime(0.035, now + 0.14);
+    masterGain.connect(ctx.destination);
+
+    // Layer 1: deep warm rising sub-swell
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(72, now);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.68, now);
+    subOsc.connect(subGain);
+    subGain.connect(masterGain);
+
+    // Layer 2: silky harmonic shimmer tone
+    const toneOsc = ctx.createOscillator();
+    toneOsc.type = 'triangle';
+    toneOsc.frequency.setValueAtTime(144, now);
+    const toneFilter = ctx.createBiquadFilter();
+    toneFilter.type = 'lowpass';
+    toneFilter.frequency.setValueAtTime(320, now);
+    const toneGain = ctx.createGain();
+    toneGain.gain.setValueAtTime(0.28, now);
+    toneOsc.connect(toneFilter);
+    toneFilter.connect(toneGain);
+    toneGain.connect(masterGain);
+
+    // Layer 3: airy "zoooooom" rushing noise through sweeping bandpass
+    const noiseLen = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < noiseLen; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(220, now);
+    noiseFilter.Q.setValueAtTime(2.1, now);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.32, now);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(masterGain);
+
+    subOsc.start(now);
+    toneOsc.start(now);
+    noise.start(now);
+
+    this.holdZoomNodes = {
+      masterGain,
+      subOsc,
+      toneOsc,
+      toneFilter,
+      noise,
+      noiseFilter,
+    };
+  }
+
+  updateHoldZoom(pct) {
+    const n = this.holdZoomNodes;
+    const ctx = this.ctx;
+    if (!n || !ctx) return;
+    const p = Math.max(0, Math.min(1, pct));
+    const eased = p * p;
+    const now = ctx.currentTime;
+
+    // Continuously ramp volume, pitch & airy rush frequency higher as she holds!
+    n.masterGain.gain.setTargetAtTime(0.028 + p * 0.2, now, 0.06);
+    n.subOsc.frequency.setTargetAtTime(72 + eased * 290, now, 0.06);
+    n.toneOsc.frequency.setTargetAtTime(144 + eased * 540, now, 0.06);
+    n.toneFilter.frequency.setTargetAtTime(320 + eased * 2200, now, 0.06);
+    n.noiseFilter.frequency.setTargetAtTime(220 + eased * 2400, now, 0.06);
+  }
+
+  stopHoldZoom(burstPayoff = false) {
+    if (this.holdEl && !this.holdFailed) {
+      try {
+        this.holdEl.onended = null;
+        if (!burstPayoff) {
+          this.holdEl.pause();
+          this.holdEl.currentTime = 0;
+        }
+      } catch {
+        // Ignore stop errors
+      }
+    }
+
+    const n = this.holdZoomNodes;
+    const ctx = this.ctx;
+    this.holdZoomNodes = null;
+    if (!n || !ctx) return;
+
+    const now = ctx.currentTime;
+    try {
+      n.masterGain.gain.cancelScheduledValues(now);
+      n.masterGain.gain.setValueAtTime(Math.max(0.0001, n.masterGain.gain.value), now);
+      if (burstPayoff) {
+        n.subOsc.frequency.exponentialRampToValueAtTime(520, now + 0.08);
+        n.noiseFilter.frequency.exponentialRampToValueAtTime(3600, now + 0.08);
+        n.masterGain.gain.linearRampToValueAtTime(0.24, now + 0.03);
+        n.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+      } else {
+        n.subOsc.frequency.exponentialRampToValueAtTime(64, now + 0.35);
+        n.noiseFilter.frequency.exponentialRampToValueAtTime(180, now + 0.35);
+        n.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+      }
+      const stopAt = now + 0.48;
+      n.subOsc.stop(stopAt);
+      n.toneOsc.stop(stopAt);
+      n.noise.stop(stopAt);
+    } catch {
+      // Ignore already-stopped nodes
+    }
+  }
+
+  /**
+   * Plays /music/after_first_scene.wav right after the opening hold finishes & blasts.
+   */
+  playAfterFirstScene() {
+    if (this.explicitlyMuted) return;
+    this.preload();
+    if (this.afterFirstEl && !this.afterFirstFailed) {
+      try {
+        this.afterFirstEl.pause();
+        this.afterFirstEl.currentTime = 0;
+        this.afterFirstEl.volume = 0.85;
+        const p = this.afterFirstEl.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        return;
+      } catch {
+        this.afterFirstFailed = true;
+      }
+    }
+    this.playSoftChime(523.25);
+  }
+
+  /**
+   * Plays /music/jar_breaks.wav (4.719s) synced with the empty jar crack + shatter finale.
+   * Returns true if the real WAV started cleanly so synthetic ticks stay muted.
+   */
+  playJarBreakSound() {
+    if (this.explicitlyMuted) return false;
+    this.preload();
+    if (this.jarBreakEl && !this.jarBreakFailed) {
+      try {
+        this.jarBreakEl.pause();
+        this.jarBreakEl.currentTime = 0;
+        this.jarBreakEl.volume = 0.88;
+        const p = this.jarBreakEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            this.jarBreakFailed = true;
+          });
+        }
+        return true;
+      } catch {
+        this.jarBreakFailed = true;
+      }
+    }
+    return false;
+  }
+
+  stopJarBreakSound() {
+    if (this.jarBreakEl) {
+      try {
+        this.jarBreakEl.pause();
+        this.jarBreakEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
   }
 
   playLanternRelease() {
