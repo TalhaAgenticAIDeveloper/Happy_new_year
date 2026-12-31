@@ -56,6 +56,9 @@ export default function Scene1Universe({
   const missedTimerRef = useRef(null);
   const stageTimersRef = useRef([]);
   const portalLockedRef = useRef(false);
+  const starBtnRef = useRef(null);
+  const isTouchActiveRef = useRef(false);
+  const activePointerIdRef = useRef(null);
   const heartBtnRef = useRef(null);
   const heartLabelRef = useRef(null);
   const orbitWrapRef = useRef(null);
@@ -220,36 +223,98 @@ export default function Scene1Universe({
     ];
   };
 
-  const handleStarPointerDown = (e) => {
-    e.stopPropagation();
-    if (e.button !== undefined && e.button !== 0) return;
+  const beginHold = () => {
+    if (holdingRef.current) return;
+    if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
     setMissedTapCue(0);
-    if (stage === 'dark' || stage === 'ready') {
-      holdingRef.current = true;
-      setIsHolding(true);
-      audioEngine.startHoldZoom(() => {
-        // Exact end of press_and_hold.wav triggers blast + next phase!
-        if (holdingRef.current && stageRef.current === 'dark') {
-          triggerBirthSequence();
-        }
-      });
-    }
+    holdingRef.current = true;
+    setIsHolding(true);
+    audioEngine.startHoldZoom(() => {
+      if (holdingRef.current && stageRef.current === 'dark') {
+        triggerBirthSequence();
+      }
+    });
   };
 
-  const handleStarPointerUp = (e) => {
-    e.stopPropagation();
-    if (stage === 'ready') {
+  const endHold = () => {
+    if (stageRef.current === 'ready') {
       triggerBirthSequence();
       return;
     }
+    if (!holdingRef.current) return;
     holdingRef.current = false;
+    activePointerIdRef.current = null;
     setIsHolding(false);
     audioEngine.stopHoldZoom(false);
   };
 
+  // Native non-passive touch listeners stop iOS/Android from firing long-press cancel / callout!
+  useEffect(() => {
+    if (stage !== 'dark' && stage !== 'ready') return;
+    const btn = starBtnRef.current;
+    if (!btn) return;
+
+    const onTouchStart = (e) => {
+      e.preventDefault(); // prevents context menu, text select, magnifier & stray pointercancel
+      e.stopPropagation();
+      isTouchActiveRef.current = true;
+      beginHold();
+    };
+    const onTouchEnd = (e) => {
+      if (!isTouchActiveRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.touches.length === 0) {
+        isTouchActiveRef.current = false;
+        endHold();
+      }
+    };
+    const onTouchMove = (e) => {
+      e.preventDefault(); // keeps hold rock-solid even if thumb drifts slightly
+    };
+
+    btn.addEventListener('touchstart', onTouchStart, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: false });
+    btn.addEventListener('touchmove', onTouchMove, { passive: false });
+
+    return () => {
+      btn.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      btn.removeEventListener('touchmove', onTouchMove);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage]);
+
+  const handleStarPointerDown = (e) => {
+    e.stopPropagation();
+    // Touch is already managed reliably by non-passive touch listeners above
+    if (e.pointerType === 'touch' || isTouchActiveRef.current) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    activePointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
+    beginHold();
+  };
+
+  const handleStarPointerUp = (e) => {
+    e.stopPropagation();
+    if (e.pointerType === 'touch' || isTouchActiveRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
+    endHold();
+  };
+
   const handleOutsideTap = (e) => {
     if (stage !== 'dark' && stage !== 'ready') return;
+    if (holdingRef.current || isTouchActiveRef.current) return;
     if (e.button !== undefined && e.button !== 0) return;
     audioEngine.playTap();
     setMissedTapCue((c) => c + 1);
@@ -645,20 +710,14 @@ export default function Scene1Universe({
         touchAction: stage === 'dark' || stage === 'ready' ? 'none' : 'auto',
       }}
       onPointerDown={handleOutsideTap}
-      onPointerUp={() => {
-        if (holdingRef.current || stage === 'ready') {
-          if (stage === 'ready') triggerBirthSequence();
-          else {
-            holdingRef.current = false;
-            setIsHolding(false);
-            audioEngine.stopHoldZoom(false);
-          }
-        }
+      onPointerUp={(e) => {
+        if (e.pointerType === 'touch' || isTouchActiveRef.current) return;
+        if (holdingRef.current || stage === 'ready') endHold();
       }}
-      onPointerCancel={() => {
-        holdingRef.current = false;
-        setIsHolding(false);
-        audioEngine.stopHoldZoom(false);
+      onPointerCancel={(e) => {
+        // Ignore spurious mobile touch pointercancel; touchend handles real finger release!
+        if (e.pointerType === 'touch' || isTouchActiveRef.current) return;
+        endHold();
       }}
     >
       <div
@@ -705,18 +764,26 @@ export default function Scene1Universe({
               className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center px-6 text-center"
             >
               <button
+                ref={starBtnRef}
                 type="button"
                 aria-label="Hold the glowing star"
                 onPointerDown={handleStarPointerDown}
                 onPointerUp={handleStarPointerUp}
-                onPointerCancel={() => {
-                  holdingRef.current = false;
-                  setIsHolding(false);
-                  audioEngine.stopHoldZoom(false);
+                onPointerCancel={(e) => {
+                  // Never let a spurious mobile touch cancel kill an active hold!
+                  if (e.pointerType === 'touch' || isTouchActiveRef.current) return;
+                  endHold();
                 }}
                 onContextMenu={(e) => e.preventDefault()}
-                className="pointer-events-auto relative flex h-36 w-36 cursor-pointer items-center justify-center rounded-full focus:outline-none"
-                style={{ touchAction: 'none' }}
+                onDragStart={(e) => e.preventDefault()}
+                className="pointer-events-auto relative flex h-44 w-44 cursor-pointer items-center justify-center rounded-full focus:outline-none sm:h-48 sm:w-48"
+                style={{
+                  touchAction: 'none',
+                  WebkitTouchCallout: 'none',
+                  WebkitUserSelect: 'none',
+                  userSelect: 'none',
+                  WebkitTapHighlightColor: 'transparent',
+                }}
               >
                 {/* Always show the hold ring so press_and_hold.wav progress is crystal clear */}
               <svg viewBox="0 0 128 128" className="h-full w-full -rotate-90 overflow-visible">
