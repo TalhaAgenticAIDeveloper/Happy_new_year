@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Heart, RotateCcw, Grid2x2 } from 'lucide-react';
 import { CONTENT } from '../content.js';
@@ -13,6 +13,15 @@ export default function Scene8FinalLetter({
   const [typingDone, setTypingDone] = useState(false);
   const [completeSignal, setCompleteSignal] = useState(0);
   const scrollRef = useRef(null);
+
+  // Gently fade out and stop theme.mp3 once the entire experience finishes!
+  useEffect(() => {
+    if (!typingDone) return;
+    const t = setTimeout(() => {
+      audioEngine.stopMusicSmoothly(2600);
+    }, 3200);
+    return () => clearTimeout(t);
+  }, [typingDone]);
 
   const petals = useMemo(
     () =>

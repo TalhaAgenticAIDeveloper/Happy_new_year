@@ -101,17 +101,20 @@ export default function App() {
       setPortalScene2Mounted(false);
     }
 
-    // Start theme.mp3 ONLY starting from Scene 2 onwards (and keep looping softly across all scenes 2–9!)
-    if (sceneIndex >= 1 && soundChoice !== 'off') {
+    // STRICT RULE: theme.mp3 NEVER plays on Scene 1 (sceneIndex === 0).
+    // It starts strictly from Scene 2 onwards (scenes 2–9) and stops cleanly at the end of Scene 9!
+    if (sceneIndex === 0) {
+      audioEngine.stopAfterFirstScene();
+      audioEngine.setPaused(true);
+    } else if (soundChoice !== 'off') {
+      audioEngine.stopAfterFirstScene();
       if (!audioEngine.enabled) {
-        audioEngine.enableWithMusic();
+        audioEngine.enableWithMusic({ restart: sceneIndex === 1 });
         setSoundChoice('on');
         setIsMuted(false);
-      } else {
+      } else if (!audioEngine.ended) {
         audioEngine.setPaused(false);
       }
-    } else if (sceneIndex === 0) {
-      audioEngine.setPaused(true);
     }
 
     // Subtle music ducking during intimate letter scenes (Scene 3 Letter & Final Letter)
@@ -127,7 +130,8 @@ export default function App() {
 
     const onVisibility = () => {
       const hidden = document.visibilityState === 'hidden';
-      audioEngine.setPaused(hidden || isPaused);
+      // Never auto-resume theme.mp3 while on Scene 1 or after the finale ended!
+      audioEngine.setPaused(hidden || isPaused || sceneIndex === 0 || audioEngine.ended);
       if (!hidden && CONTENT.features.enableWakeLock) {
         requestWakeLock();
       }
@@ -137,7 +141,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       releaseWakeLock();
     };
-  }, [loading, isLocked, isPaused]);
+  }, [loading, isLocked, isPaused, sceneIndex]);
 
   // Target duration in seconds for the active scene
   const currentDurationSec = useMemo(() => {
@@ -198,8 +202,10 @@ export default function App() {
   }, []);
 
   const handleEnterUniverse = useCallback(() => {
-    if (soundChoice === null) {
-      audioEngine.enableWithMusic();
+    // Stop after_first_scene tail & strictly start theme.mp3 from 0:00 right as Scene 2 opens!
+    audioEngine.stopAfterFirstScene();
+    if (soundChoice !== 'off') {
+      audioEngine.enableWithMusic({ restart: true });
       setSoundChoice('on');
       setIsMuted(false);
     }
@@ -231,7 +237,14 @@ export default function App() {
     audioEngine.playTap();
     setSceneIndex(clamped);
     setIsPaused(false);
-    audioEngine.setPaused(false);
+    if (clamped === 0) {
+      audioEngine.resetAllForReplay();
+      setSoundChoice(null);
+      setIsMuted(true);
+    } else {
+      audioEngine.ended = false;
+      audioEngine.setPaused(false);
+    }
   }, []);
 
   const handlePrev = useCallback(() => {
@@ -262,9 +275,11 @@ export default function App() {
   }, []);
 
   const handleReplay = useCallback(() => {
-    audioEngine.playSoftChime(523.25);
+    audioEngine.resetAllForReplay();
     resetProgress(true);
     setOpenedNotes([]);
+    setSoundChoice(null);
+    setIsMuted(true);
     setIsPaused(false);
     setSceneIndex(0);
   }, []);

@@ -22,6 +22,7 @@ class AudioEngine {
     this.jarBreakEl = null;
     this.jarBreakFailed = false;
     this.unlocked = false;
+    this.ended = false; // true after Scene 9 final letter finishes so theme.mp3 stays off until Replay
     this.enabled = false;
     this.muted = false;
     this.explicitlyMuted = false;
@@ -102,18 +103,21 @@ class AudioEngine {
     if (this.unlocked) return;
     this.unlocked = true;
 
+    // Only unlock elements that aren't actively playing right now
     [this.musicEl, this.afterFirstEl, this.jarBreakEl].forEach((el) => {
-      if (!el) return;
+      if (!el || !el.paused) return;
       try {
         const prevVol = el.volume;
         el.muted = true;
         const p = el.play();
         if (p && typeof p.then === 'function') {
           p.then(() => {
-            el.pause();
-            el.currentTime = 0;
-            el.muted = false;
-            el.volume = prevVol;
+            if (el.muted) {
+              el.pause();
+              el.currentTime = 0;
+              el.muted = false;
+              el.volume = prevVol;
+            }
           }).catch(() => {
             el.muted = false;
             el.volume = prevVol;
@@ -148,16 +152,71 @@ class AudioEngine {
   }
 
   /**
-   * MUST be called directly inside a user tap/click handler for iOS Safari.
+   * Starts /music/theme.mp3 strictly from Scene 2 onwards (never Scene 1!).
    */
-  enableWithMusic() {
+  enableWithMusic({ restart = false } = {}) {
     this.preload();
     this.enabled = true;
+    this.ended = false;
     this.muted = false;
     this.explicitlyMuted = false;
     this.ensureContext();
+    if (this.musicEl && !this.musicFailed) {
+      this.musicEl.muted = false;
+      if (restart) {
+        try {
+          this.musicEl.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+    }
     this._startMusicElement();
     this._fadeToTarget();
+  }
+
+  /**
+   * Gently fades theme.mp3 all the way out and stops it (used at end of final scene).
+   */
+  stopMusicSmoothly(durationMs = 1800) {
+    this.ended = true;
+    if (!this.musicEl || this.musicFailed) return;
+    this._fadeTo(0, durationMs, () => {
+      try {
+        this.musicEl?.pause();
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  /**
+   * Completely stops & rewinds every sound back to initial state for a fresh Replay!
+   */
+  resetAllForReplay() {
+    this.stopHoldZoom(false);
+    this.stopAfterFirstScene();
+    this.stopJarBreakSound();
+    if (this.fadeRaf) {
+      cancelAnimationFrame(this.fadeRaf);
+      this.fadeRaf = null;
+    }
+    if (this.musicEl) {
+      try {
+        this.musicEl.pause();
+        this.musicEl.currentTime = 0;
+        this.musicEl.volume = 0;
+        this.musicEl.muted = false;
+      } catch {
+        // ignore
+      }
+    }
+    this.currentMusicVolume = 0;
+    this.enabled = false;
+    this.ended = false;
+    this.ducked = false;
+    this.muted = false;
+    this.explicitlyMuted = false;
   }
 
   enableQuietly() {
@@ -201,7 +260,7 @@ class AudioEngine {
 
   setPaused(isPaused) {
     if (!this.musicEl || this.musicFailed) return;
-    if (isPaused) {
+    if (isPaused || this.ended) {
       this._fadeTo(0, 280, () => {
         this.musicEl?.pause();
       });
@@ -791,9 +850,10 @@ class AudioEngine {
     this.preload();
     if (this.afterFirstEl && !this.afterFirstFailed) {
       try {
+        this.afterFirstEl.muted = false;
         this.afterFirstEl.pause();
         this.afterFirstEl.currentTime = 0;
-        this.afterFirstEl.volume = 0.85;
+        this.afterFirstEl.volume = 0.9;
         const p = this.afterFirstEl.play();
         if (p && typeof p.catch === 'function') p.catch(() => {});
         return;
@@ -802,6 +862,17 @@ class AudioEngine {
       }
     }
     this.playSoftChime(523.25);
+  }
+
+  stopAfterFirstScene() {
+    if (this.afterFirstEl) {
+      try {
+        this.afterFirstEl.pause();
+        this.afterFirstEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
   }
 
   /**
@@ -813,9 +884,10 @@ class AudioEngine {
     this.preload();
     if (this.jarBreakEl && !this.jarBreakFailed) {
       try {
+        this.jarBreakEl.muted = false;
         this.jarBreakEl.pause();
         this.jarBreakEl.currentTime = 0;
-        this.jarBreakEl.volume = 0.88;
+        this.jarBreakEl.volume = 0.92;
         const p = this.jarBreakEl.play();
         if (p && typeof p.catch === 'function') {
           p.catch(() => {

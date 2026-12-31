@@ -476,11 +476,13 @@ export default function Scene6JarOfNotes({
         st.duration = reduced ? 900 : DURATIONS.crack;
         st.crackStage = 1;
         setCrackStage(1);
+        audioEngine.setDucked(true); // gently lower theme.mp3 so jar_breaks.wav shines clearly!
         st.usingJarWav = audioEngine.playJarBreakSound();
         if (!st.usingJarWav) audioEngine.playGlassCrack();
       } else if (nextPhase === 'shatter') {
         st.duration = reduced ? 650 : DURATIONS.shatter;
         st.shatterTriggered = true;
+        audioEngine.setDucked(false);
         if (!st.usingJarWav) audioEngine.playGlassShatter();
         spawnGlassShatter();
         if (shatterFlashRef.current) {
