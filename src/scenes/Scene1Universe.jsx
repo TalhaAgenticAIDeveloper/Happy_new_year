@@ -974,7 +974,7 @@ export default function Scene1Universe({
                           }
                           className="font-handwritten text-[26px] text-[#f5d8a8] sm:text-[28px]"
                         >
-                          Ise tham lo... aur jadoo dekho ❤️
+                          Isy Press kr k rakho... Or Jadoo Dekho ❤️
                         </motion.p>
                       )}
                     </motion.div>
