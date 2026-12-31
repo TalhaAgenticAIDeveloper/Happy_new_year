@@ -313,9 +313,6 @@ export default function Scene5FutureMoments({ isPaused, onComplete, onMarkReady 
                 {/* Live animated atmosphere layered over the painting */}
                 <AtmosphericOverlay id={current.id} />
 
-                <span className="glass-pill absolute top-3.5 left-3.5 rounded-full px-3 py-1 text-[11px] tracking-[0.16em] text-[#f5d8a8] tabular-nums uppercase">
-                  {index + 1} / {moments.length}
-                </span>
               </div>
 
               {/* Moment caption */}

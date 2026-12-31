@@ -423,10 +423,7 @@ export default function Scene4Promises({
 
       {/* Chapter heading */}
       <div className="relative z-20 text-center">
-        <p className="text-[11px] tracking-[0.24em] text-[#f5d8a8]/75 uppercase">
-          Promise {revealedCount} of {promises.length}
-        </p>
-        <h2 className="font-handwritten text-gradient-rose mt-1 text-3xl sm:text-4xl">
+        <h2 className="font-handwritten text-gradient-rose text-3xl sm:text-4xl">
           {CONTENT.scene4.heading}
         </h2>
       </div>

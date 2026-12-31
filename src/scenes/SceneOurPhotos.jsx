@@ -236,9 +236,6 @@ export default function SceneOurPhotos({ isPaused, onComplete, onMarkReady }) {
                 <Heart className="h-3.5 w-3.5 fill-[#f7a8c4] text-[#f7a8c4]" />
               </div>
 
-              <span className="glass-pill absolute top-3 left-3 rounded-full px-3 py-1 text-[11px] tracking-[0.16em] text-[#f5d8a8] tabular-nums">
-                {index + 1} / {slides.length}
-              </span>
             </div>
           </div>
         </div>
