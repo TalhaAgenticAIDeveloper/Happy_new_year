@@ -15,8 +15,16 @@ class AudioEngine {
     this.musicEl = null;
     this.musicReady = false;
     this.musicFailed = false;
+    this.secondSceneEl = null;
+    this.secondSceneFailed = false;
+    this.secondSceneActive = false;
+    this.secondSceneUnlocked = false;
+    this.secondSceneFadeRaf = null;
+    this.currentSecondSceneVolume = 0;
     this.holdEl = null;
     this.holdFailed = false;
+    this.holdPrimerGen = 0;
+    this.holdPrimed = false;
     this.afterFirstEl = null;
     this.afterFirstFailed = false;
     this.jarBreakEl = null;
@@ -30,7 +38,8 @@ class AudioEngine {
     this.afterFirstSource = null;
     this.jarBreakSource = null;
     this.unlocked = false;
-    this.pausedForDoor = false; // strictly blocks theme.mp3 during 3-knock doorway even on tab switch
+    this.themeAllowed = false; // strictly false during Scene 1 so theme.mp3 NEVER leaks before Scene 2
+    this.pausedForDoor = false; // strictly blocks all background music during 3-knock doorway
     this.ended = false; // true after Scene 9 final letter finishes so theme.mp3 stays off until Replay
     this.enabled = false;
     this.muted = false;
@@ -78,6 +87,23 @@ class AudioEngine {
           this.musicReady = true;
         });
         this.musicEl = el;
+      }
+    }
+
+    // Preload second_scene.mp3 (plays after after_first_scene.wav ends, stops strictly at doorway)
+    const secondPath = CONTENT.media.secondSceneMusicPath;
+    if (!secondPath) {
+      this.secondSceneFailed = true;
+    } else {
+      const sEl = this._createAudioEl(secondPath, {
+        loop: false,
+        onError: () => {
+          this.secondSceneFailed = true;
+        },
+      });
+      if (sEl) {
+        sEl.volume = 0;
+        this.secondSceneEl = sEl;
       }
     }
 
@@ -144,8 +170,36 @@ class AudioEngine {
       });
   }
 
+  _primeSilentEl(el, isStillNeeded) {
+    if (!el || !el.paused) return;
+    try {
+      el.muted = true;
+      el.volume = 0;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (!isStillNeeded()) {
+            el.pause();
+            el.currentTime = 0;
+            el.muted = false;
+          }
+        }).catch(() => {
+          if (!isStillNeeded()) {
+            el.muted = false;
+          }
+        });
+      } else if (!isStillNeeded()) {
+        el.pause();
+        el.currentTime = 0;
+        el.muted = false;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   /**
-   * Unlocks Web Audio + decodes prefetched WAV buffers + primes theme.mp3 ONLY.
+   * Unlocks Web Audio + decodes prefetched WAV buffers + silently primes streaming MP3 elements.
    * Never touches active SFX elements so zero AbortErrors or mutes can ever happen!
    */
   unlock() {
@@ -156,38 +210,142 @@ class AudioEngine {
       this._decodeKey('afterFirst');
       this._decodeKey('jarBreak');
     }
+
+    // Prime second_scene.mp3 once if still in Scene 1 pre-door phase
+    if (!this.secondSceneUnlocked && this.secondSceneEl && !this.secondSceneFailed && !this.pausedForDoor && !this.themeAllowed) {
+      this.secondSceneUnlocked = true;
+      this._primeSilentEl(this.secondSceneEl, () => this.secondSceneActive);
+    }
+
     if (this.unlocked) return;
     this.unlocked = true;
 
-    // Prime ONLY the streaming theme.mp3 element once on first gesture for iPhone Safari
-    const el = this.musicEl;
-    if (el && el.paused && !this.musicFailed) {
-      try {
-        const prevVol = el.volume;
-        el.muted = true;
-        const p = el.play();
-        if (p && typeof p.then === 'function') {
-          p.then(() => {
-            if (!this.enabled) {
-              el.pause();
-              el.currentTime = 0;
-            }
-            el.muted = false;
-            el.volume = prevVol;
-          }).catch(() => {
-            el.muted = false;
-            el.volume = prevVol;
-          });
-        } else {
-          el.pause();
-          el.currentTime = 0;
-          el.muted = false;
-          el.volume = prevVol;
+    // Prime streaming theme.mp3 once on gesture for iPhone Safari (never plays during Scene 1!)
+    if (this.musicEl && this.musicEl.paused && !this.musicFailed) {
+      this._primeSilentEl(this.musicEl, () => this.enabled && this.themeAllowed && !this.pausedForDoor && !this.ended);
+    }
+  }
+
+  /**
+   * Strictly controls whether theme.mp3 is allowed to play at all (false on Scene 1, true on Scene 2+).
+   */
+  setThemeAllowed(allowed) {
+    this.themeAllowed = allowed;
+    if (!allowed) {
+      if (this.fadeRaf) {
+        cancelAnimationFrame(this.fadeRaf);
+        this.fadeRaf = null;
+      }
+      if (this.musicEl) {
+        try {
+          this.musicEl.pause();
+          this.musicEl.currentTime = 0;
+          this.musicEl.volume = 0;
+        } catch {
+          // ignore
         }
+      }
+      this.currentMusicVolume = 0;
+    }
+  }
+
+  /**
+   * Plays /music/second_scene.mp3 after after_first_scene.wav finishes during Scene 1.
+   * Strictly stops if door scene appears, muted, or moving to Scene 2+.
+   */
+  playSecondScene({ restart = true } = {}) {
+    this.preload();
+    if (this.secondSceneFailed || !this.secondSceneEl) return;
+    if (this.explicitlyMuted || this.muted || this.pausedForDoor || this.themeAllowed) return;
+    this.stopAfterFirstScene();
+    if (this.secondSceneFadeRaf) {
+      cancelAnimationFrame(this.secondSceneFadeRaf);
+      this.secondSceneFadeRaf = null;
+    }
+    this.secondSceneActive = true;
+    try {
+      this.secondSceneEl.muted = false;
+      if (restart) {
+        this.secondSceneEl.currentTime = 0;
+        this.currentSecondSceneVolume = 0;
+        this.secondSceneEl.volume = 0;
+      }
+      const p = this.secondSceneEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          if (err && err.name === 'AbortError') return;
+        });
+      }
+      this._fadeSecondScene(CONTENT.media.secondSceneVolume ?? 0.58, 850);
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Immediately stops & rewinds /music/second_scene.mp3 (whether finished or not).
+   */
+  stopSecondScene(durationMs = 0) {
+    this.secondSceneActive = false;
+    if (this.secondSceneFadeRaf) {
+      cancelAnimationFrame(this.secondSceneFadeRaf);
+      this.secondSceneFadeRaf = null;
+    }
+    const el = this.secondSceneEl;
+    if (!el) return;
+    if (durationMs <= 0) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.volume = 0;
+        el.muted = false;
       } catch {
         // ignore
       }
+      this.currentSecondSceneVolume = 0;
+      return;
     }
+    this._fadeSecondScene(0, durationMs, () => {
+      if (!this.secondSceneActive) {
+        try {
+          el.pause();
+          el.currentTime = 0;
+          el.volume = 0;
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
+
+  _fadeSecondScene(target, durationMs = 600, onDone) {
+    const el = this.secondSceneEl;
+    if (!el || this.secondSceneFailed) {
+      onDone?.();
+      return;
+    }
+    if (this.secondSceneFadeRaf) cancelAnimationFrame(this.secondSceneFadeRaf);
+    const startVol = this.currentSecondSceneVolume;
+    const startTime = performance.now();
+
+    const step = (now) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const vol = Math.max(0, Math.min(1, startVol + (target - startVol) * eased));
+      this.currentSecondSceneVolume = vol;
+      try {
+        el.volume = vol;
+      } catch {
+        // ignore
+      }
+      if (t < 1) {
+        this.secondSceneFadeRaf = requestAnimationFrame(step);
+      } else {
+        this.secondSceneFadeRaf = null;
+        onDone?.();
+      }
+    };
+    this.secondSceneFadeRaf = requestAnimationFrame(step);
   }
 
   ensureContext() {
@@ -212,6 +370,9 @@ class AudioEngine {
    */
   enableWithMusic({ restart = false } = {}) {
     this.preload();
+    this.stopSecondScene(0);
+    this.themeAllowed = true;
+    this.pausedForDoor = false;
     this.enabled = true;
     this.ended = false;
     this.muted = false;
@@ -252,6 +413,7 @@ class AudioEngine {
   resetAllForReplay() {
     this.stopHoldZoom(false);
     this.stopAfterFirstScene();
+    this.stopSecondScene(0);
     this.stopJarBreakSound();
     if (this.fadeRaf) {
       cancelAnimationFrame(this.fadeRaf);
@@ -269,6 +431,7 @@ class AudioEngine {
     }
     this.currentMusicVolume = 0;
     this.enabled = false;
+    this.themeAllowed = false;
     this.pausedForDoor = false;
     this.ended = false;
     this.ducked = false;
@@ -278,6 +441,7 @@ class AudioEngine {
 
   enableQuietly() {
     this.preload();
+    this.stopSecondScene(0);
     this.enabled = false;
     this.muted = true;
     this.explicitlyMuted = true;
@@ -292,32 +456,69 @@ class AudioEngine {
   toggleMute() {
     this.preload();
     this.ensureContext();
-    if (this.muted || !this.enabled) {
-      this.enabled = true;
+    if (this.muted || this.explicitlyMuted || (!this.enabled && this.themeAllowed)) {
       this.muted = false;
       this.explicitlyMuted = false;
-      this._startMusicElement();
-      this._fadeToTarget();
+      if (this.themeAllowed && !this.pausedForDoor && !this.ended) {
+        this.enabled = true;
+        this._startMusicElement();
+        this._fadeToTarget();
+      } else if (this.secondSceneActive && !this.pausedForDoor) {
+        try {
+          this.secondSceneEl?.play()?.catch(() => {});
+        } catch {
+          // ignore
+        }
+        this._fadeSecondScene(CONTENT.media.secondSceneVolume ?? 0.58, 350);
+      }
       this.playSoftChime();
     } else {
       this.muted = true;
       this.explicitlyMuted = true;
       this.stopHoldZoom(false);
       this._fadeTo(0, 350);
+      if (this.secondSceneActive && this.secondSceneEl) {
+        this._fadeSecondScene(0, 260, () => {
+          if (this.explicitlyMuted) {
+            try {
+              this.secondSceneEl?.pause();
+            } catch {
+              // ignore
+            }
+          }
+        });
+      }
     }
     return !this.muted;
   }
 
   setDucked(isDucked) {
     this.ducked = isDucked;
-    if (this.enabled && !this.muted) {
+    if (this.enabled && !this.muted && this.themeAllowed && !this.pausedForDoor) {
       this._fadeToTarget();
     }
   }
 
   setPaused(isPaused) {
+    // Handle second_scene.mp3 pause/resume during Scene 1 post-blast (never on door!)
+    if (this.secondSceneEl && this.secondSceneActive && !this.pausedForDoor && !this.themeAllowed) {
+      if (isPaused || this.explicitlyMuted || this.muted) {
+        try {
+          this.secondSceneEl.pause();
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          this.secondSceneEl.play()?.catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    }
+
     if (!this.musicEl || this.musicFailed) return;
-    if (isPaused || this.ended || this.pausedForDoor) {
+    if (isPaused || this.ended || this.pausedForDoor || !this.themeAllowed) {
       this._fadeTo(0, 280, () => {
         this.musicEl?.pause();
       });
@@ -330,17 +531,20 @@ class AudioEngine {
   setPausedForDoor(flag) {
     this.pausedForDoor = flag;
     if (flag) {
-      this._fadeTo(0, 450, () => {
+      // Strictly silence ALL background music when doorway appears!
+      this.stopSecondScene(0);
+      this.stopAfterFirstScene();
+      this._fadeTo(0, 220, () => {
         this.musicEl?.pause();
       });
-    } else if (this.enabled && !this.muted && !this.ended) {
+    } else if (this.themeAllowed && this.enabled && !this.muted && !this.ended) {
       this._startMusicElement();
       this._fadeToTarget();
     }
   }
 
   _startMusicElement() {
-    if (!this.musicEl || this.musicFailed) return;
+    if (!this.musicEl || this.musicFailed || !this.themeAllowed || this.pausedForDoor || this.ended) return;
     try {
       const promise = this.musicEl.play();
       if (promise && typeof promise.catch === 'function') {
@@ -789,17 +993,103 @@ class AudioEngine {
   }
 
   /**
-   * Starts /music/press_and_hold.wav cleanly & reliably inside the touch/pointer gesture.
-   * Uses the universal 16-bit PCM WAV <audio> element directly (no competing unlock calls,
-   * no AbortError lockout, instant start), and prefers a decoded AudioBuffer only when ready.
+   * Silently unlocks Web Audio + holdEl + secondSceneEl directly inside pointerdown/touchstart.
+   * Zero audible sound is produced on a quick click/tap!
+   */
+  primeHoldGesture() {
+    this.preload();
+    const ctx = this.ensureContext();
+    if (ctx) {
+      this._decodeKey('hold');
+      this._decodeKey('afterFirst');
+      this._decodeKey('jarBreak');
+    }
+
+    // Unlock second_scene.mp3 silently once on gesture so it works on iPhone Safari after after_first_scene.wav ends
+    if (!this.secondSceneUnlocked && this.secondSceneEl && !this.secondSceneFailed && !this.pausedForDoor && !this.themeAllowed) {
+      this.secondSceneUnlocked = true;
+      this._primeSilentEl(this.secondSceneEl, () => this.secondSceneActive);
+    }
+
+    // Silently start holdEl muted so HTML5 playback is authorized even after the 180ms hold-intent delay
+    const gen = ++this.holdPrimerGen;
+    this.holdPrimed = true;
+    if (this.holdEl && !this.holdFailed && (!ctx || ctx.state !== 'running' || !this.buffers.hold)) {
+      try {
+        this.holdEl.muted = true;
+        this.holdEl.volume = 0;
+        this.holdEl.currentTime = 0;
+        const p = this.holdEl.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (this.holdPrimerGen !== gen || !this.holdPrimed) {
+              this.holdEl.pause();
+              this.holdEl.currentTime = 0;
+            }
+          }).catch(() => {
+            // ignore AbortError during quick release
+          });
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Called if user lifts finger BEFORE the hold-intent threshold (quick click/tap).
+   * Silences & rewinds the primer with zero sound heard.
+   */
+  cancelPendingHold() {
+    this.holdPrimed = false;
+    this.holdPrimerGen++;
+    if (this.holdEl) {
+      try {
+        this.holdEl.onended = null;
+        this.holdEl.pause();
+        this.holdEl.currentTime = 0;
+        this.holdEl.muted = false;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Starts /music/press_and_hold.wav audibly from 0:00 once hold intent is confirmed.
+   * Prefers zero-latency decoded Web Audio buffer when ready; otherwise unmutes & restarts
+   * the already-gesture-unlocked HTML5 <audio> element.
    */
   startHoldZoom(onEnded) {
     if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
     this.preload();
-    this._stopHoldNodesOnly();
+    this.holdPrimed = false;
+    this.holdPrimerGen++;
 
-    // 1. If Web Audio context is ALREADY running and buffer already decoded, instant zero-latency start
+    // Stop any previous Web Audio buffer source without pausing the unlocked HTML5 holdEl!
+    if (this.holdSource) {
+      try {
+        this.holdSource.onended = null;
+        this.holdSource.stop();
+        this.holdSource.disconnect();
+      } catch {
+        // already stopped
+      }
+      this.holdSource = null;
+    }
+
+    // 1. PREFERRED: If Web Audio context is running and buffer decoded, sample-accurate start from 0:00!
     if (this.ctx && this.ctx.state === 'running' && this.buffers.hold) {
+      if (this.holdEl) {
+        try {
+          this.holdEl.onended = null;
+          this.holdEl.pause();
+          this.holdEl.currentTime = 0;
+          this.holdEl.muted = false;
+        } catch {
+          // ignore
+        }
+      }
       try {
         const src = this.ctx.createBufferSource();
         src.buffer = this.buffers.hold;
@@ -823,30 +1113,23 @@ class AudioEngine {
       }
     }
 
-    // 2. Direct HTML5 <audio> playback of 16-bit PCM press_and_hold.wav (works everywhere on first tap!)
+    // 2. HTML5 <audio> playback of 16-bit PCM press_and_hold.wav (keep unlocked element running seamlessly!)
     if (this.holdEl && !this.holdFailed) {
       try {
-        this.holdEl.muted = false;
-        this.holdEl.volume = 1.0;
         this.holdEl.onended = () => {
           onEnded?.();
         };
-        if (this.holdEl.currentTime > 0.02) {
-          this.holdEl.currentTime = 0;
-        }
-        const p = this.holdEl.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch((err) => {
-            if (err && err.name === 'AbortError') return;
-            this._startSynthHoldZoom();
-          });
-        }
-        // Kick off background decode for ultra-snappy future holds (never pauses holdEl!)
-        const ctx = this.ensureContext();
-        if (ctx) {
-          this._decodeKey('hold');
-          this._decodeKey('afterFirst');
-          this._decodeKey('jarBreak');
+        this.holdEl.currentTime = 0;
+        this.holdEl.muted = false;
+        this.holdEl.volume = 1.0;
+        if (this.holdEl.paused) {
+          const p = this.holdEl.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch((err) => {
+              if (err && err.name === 'AbortError') return;
+              this._startSynthHoldZoom();
+            });
+          }
         }
         return;
       } catch {
@@ -859,11 +1142,18 @@ class AudioEngine {
 
   getHoldProgress(fallbackPct) {
     if (this.holdSource && this.ctx && this.ctx.state === 'running' && this.holdBufferDuration > 0) {
-      const elapsed = this.ctx.currentTime - this.holdStartCtxTime;
-      if (elapsed > 0) return Math.min(1, elapsed / this.holdBufferDuration);
+      const elapsed = Math.max(0, this.ctx.currentTime - this.holdStartCtxTime);
+      return Math.min(1, elapsed / this.holdBufferDuration);
     }
-    if (this.holdEl && !this.holdFailed && !this.holdEl.paused && this.holdEl.currentTime > 0 && this.holdEl.duration > 0) {
-      return Math.min(1, this.holdEl.currentTime / this.holdEl.duration);
+    if (
+      this.holdEl &&
+      !this.holdFailed &&
+      !this.holdEl.muted &&
+      !this.holdEl.paused &&
+      Number.isFinite(this.holdEl.duration) &&
+      this.holdEl.duration > 0
+    ) {
+      return Math.min(1, Math.max(0, this.holdEl.currentTime / this.holdEl.duration));
     }
     return fallbackPct;
   }

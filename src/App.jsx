@@ -101,20 +101,25 @@ export default function App() {
       setPortalScene2Mounted(false);
     }
 
-    // Only pause theme.mp3 on initial dark opening before the star blast finishes!
+    // Strictly keep theme.mp3 OFF during Scene 1; start it from Scene 2 onwards!
     if (sceneIndex === 0) {
+      audioEngine.setThemeAllowed(false);
       if (!audioEngine.enabled) {
         audioEngine.stopAfterFirstScene();
         audioEngine.setPaused(true);
       }
-    } else if (soundChoice !== 'off') {
+    } else {
+      audioEngine.stopSecondScene(0);
       audioEngine.stopAfterFirstScene();
-      if (!audioEngine.enabled) {
-        audioEngine.enableWithMusic({ restart: sceneIndex === 1 });
-        setSoundChoice('on');
-        setIsMuted(false);
-      } else if (!audioEngine.ended) {
-        audioEngine.setPaused(false);
+      audioEngine.setThemeAllowed(true);
+      if (soundChoice !== 'off') {
+        if (!audioEngine.enabled) {
+          audioEngine.enableWithMusic({ restart: sceneIndex === 1 });
+          setSoundChoice('on');
+          setIsMuted(false);
+        } else if (!audioEngine.ended) {
+          audioEngine.setPaused(false);
+        }
       }
     }
 
@@ -131,10 +136,8 @@ export default function App() {
 
     const onVisibility = () => {
       const hidden = document.visibilityState === 'hidden';
-      // Stay silent on initial dark opening; resume smoothly once theme.mp3 has begun!
-      audioEngine.setPaused(
-        hidden || isPaused || (sceneIndex === 0 && !audioEngine.enabled) || audioEngine.ended
-      );
+      // audioEngine enforces themeAllowed & pausedForDoor internally so wrong tracks never leak
+      audioEngine.setPaused(hidden || isPaused || audioEngine.ended);
       if (!hidden && CONTENT.features.enableWakeLock) {
         requestWakeLock();
       }
@@ -200,28 +203,27 @@ export default function App() {
   }, []);
 
   const handleStartMusicFromBirth = useCallback(() => {
-    // Only unlock audio on star release so after_first_scene.wav plays cleanly first
+    // Only unlock streaming audio silently inside a real gesture (never plays theme.mp3 on Scene 1)
     audioEngine.unlock();
   }, []);
 
-  const handleStartThemeAfterBlast = useCallback(() => {
+  const handleStartSecondSceneMusic = useCallback(() => {
     if (soundChoice === 'off') return;
-    if (!audioEngine.enabled) {
-      audioEngine.enableWithMusic({ restart: true });
-      setSoundChoice('on');
-      setIsMuted(false);
-    }
+    audioEngine.playSecondScene({ restart: true });
   }, [soundChoice]);
 
-  const handlePauseThemeForDoor = useCallback(() => {
-    // Strictly pause theme.mp3 during 3-knock doorway (even across tab switches!)
+  const handleStopSecondSceneForDoor = useCallback(() => {
+    // Immediately stop second_scene.mp3 (whether finished or not) & keep door screen silent!
+    audioEngine.stopSecondScene(0);
     audioEngine.setPausedForDoor(true);
   }, []);
 
   const handleEnterUniverse = useCallback(() => {
-    // Resume theme.mp3 seamlessly as we pass through the open doorway into Scene 2!
+    // Stop Scene 1 audio cleanly and start theme.mp3 from 0:00 as we enter Scene 2!
+    audioEngine.stopSecondScene(0);
     audioEngine.stopAfterFirstScene();
     audioEngine.setPausedForDoor(false);
+    audioEngine.setThemeAllowed(true);
     if (soundChoice !== 'off') {
       if (!audioEngine.enabled) {
         audioEngine.enableWithMusic({ restart: true });
@@ -387,8 +389,8 @@ export default function App() {
                   <Scene1Universe
                     isPaused={isPaused}
                     onStartMusic={handleStartMusicFromBirth}
-                    onStartThemeAfterBlast={handleStartThemeAfterBlast}
-                    onPauseThemeForDoor={handlePauseThemeForDoor}
+                    onStartSecondSceneMusic={handleStartSecondSceneMusic}
+                    onStopSecondSceneForDoor={handleStopSecondSceneForDoor}
                     onEnter={handleEnterUniverse}
                     onPortalMount={setPortalScene2Mounted}
                     scene2LayerRef={scene2PortalLayerRef}

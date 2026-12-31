@@ -8,14 +8,16 @@ import { audioEngine } from '../engine/audioEngine.js';
 import HiddenStar from '../components/HiddenStar.jsx';
 
 const HOLD_DURATION_MS = 4389; // Exact duration of /music/press_and_hold.wav (4.389s)
+const HOLD_INTENT_MS = 180; // Quick click/tap (<180ms) never plays press_and_hold.wav
+const CONSECUTIVE_KNOCK_WINDOW_MS = 1100; // Must knock 3 times together; pausing resets count to 0
 const RING_RADIUS = 54;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
 export default function Scene1Universe({
   isPaused,
   onStartMusic,
-  onStartThemeAfterBlast,
-  onPauseThemeForDoor,
+  onStartSecondSceneMusic,
+  onStopSecondSceneForDoor,
   onEnter,
   onPortalMount,
   scene2LayerRef,
@@ -36,10 +38,12 @@ export default function Scene1Universe({
   const missedTimerRef = useRef(null);
   const missedDoorTimerRef = useRef(null);
   const knockResetTimerRef = useRef(null);
+  const holdIntentTimerRef = useRef(null);
   const knockIdRef = useRef(0);
   const knockCountRef = useRef(0);
   const stageTimersRef = useRef([]);
   const portalLockedRef = useRef(false);
+  const mountedRef = useRef(true);
   const starBtnRef = useRef(null);
   const isTouchActiveRef = useRef(false);
   const activePointerIdRef = useRef(null);
@@ -162,16 +166,14 @@ export default function Scene1Universe({
       shakeWrapRef.current.style.transform = '';
     }
 
-    // Play after_first_scene.wav cleanly; start theme.mp3 ONLY when it finishes (zero overlap!)
-    let themeStarted = false;
-    const startThemeOnce = () => {
-      if (themeStarted || stageRef.current === 'portal') return;
-      themeStarted = true;
-      onStartThemeAfterBlast?.();
+    // Play after_first_scene.wav cleanly; start second_scene.mp3 ONLY when it finishes (zero overlap!)
+    let secondSceneStarted = false;
+    const startSecondSceneOnce = () => {
+      if (secondSceneStarted || !mountedRef.current || stageRef.current === 'portal') return;
+      secondSceneStarted = true;
+      onStartSecondSceneMusic?.();
     };
-    audioEngine.playAfterFirstScene(startThemeOnce);
-    // Unlock streaming theme.mp3 quietly after hold ends (safe for iOS Safari without fighting holdEl)
-    onStartMusic?.();
+    audioEngine.playAfterFirstScene(startSecondSceneOnce);
 
     birthTimeRef.current = performance.now();
     setStage('birth');
@@ -191,7 +193,7 @@ export default function Scene1Universe({
     stageTimersRef.current = [
       setTimeout(() => setStage('name'), reduced ? 500 : 2100),
       // Safety fallback only if WAV onended didn't fire (~5.4s > 4.809s duration)
-      setTimeout(startThemeOnce, 5400),
+      setTimeout(startSecondSceneOnce, 5400),
       setTimeout(() => setStage('moon'), reduced ? 1200 : 4900),
       setTimeout(() => setStage('line1'), reduced ? 2000 : 7200),
       setTimeout(() => setStage('line2'), reduced ? 4800 : 12200),
@@ -200,23 +202,41 @@ export default function Scene1Universe({
   };
 
   const beginHold = () => {
-    if (holdingRef.current) return;
+    if (holdingRef.current || holdIntentTimerRef.current) return;
     if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
     setMissedTapCue(0);
-    holdingRef.current = true;
-    setIsHolding(true);
-    // Start press_and_hold.wav FIRST directly inside the user gesture (zero competing unlock calls!)
-    audioEngine.startHoldZoom(() => {
-      if (holdingRef.current && stageRef.current === 'dark') {
-        triggerBirthSequence();
-      }
-    });
+
+    // Silently unlock audio inside the user gesture (zero sound if she just clicks quickly!)
+    audioEngine.primeHoldGesture();
+
+    holdIntentTimerRef.current = setTimeout(() => {
+      holdIntentTimerRef.current = null;
+      if (!mountedRef.current) return;
+      if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
+      holdingRef.current = true;
+      holdRef.current = 0;
+      setHoldPct(0);
+      setIsHolding(true);
+      audioEngine.startHoldZoom(() => {
+        if (holdingRef.current && stageRef.current === 'dark') {
+          triggerBirthSequence();
+        }
+      });
+    }, HOLD_INTENT_MS);
   };
 
   const endHold = () => {
     if (stageRef.current === 'ready') {
       triggerBirthSequence();
+      return;
+    }
+    // Quick click/tap released before hold-intent gate: cancel silently, NO sound, NO ring!
+    if (holdIntentTimerRef.current) {
+      clearTimeout(holdIntentTimerRef.current);
+      holdIntentTimerRef.current = null;
+      activePointerIdRef.current = null;
+      audioEngine.cancelPendingHold();
       return;
     }
     if (!holdingRef.current) return;
@@ -292,9 +312,8 @@ export default function Scene1Universe({
   const handleOutsideTap = (e) => {
     if (e.button !== undefined && e.button !== 0) return;
 
-    // Outside tap during the 3-knock doorway shows a sweet nudge (does NOT count as a knock!)
+    // Outside tap during the 3-knock doorway shows a sweet nudge (no sound — only door knocks make sound!)
     if (stage === 'portal' && !portalLockedRef.current) {
-      audioEngine.playTap();
       setMissedDoorCue((c) => c + 1);
       if (missedDoorTimerRef.current) clearTimeout(missedDoorTimerRef.current);
       missedDoorTimerRef.current = setTimeout(() => setMissedDoorCue(0), 2200);
@@ -302,7 +321,7 @@ export default function Scene1Universe({
     }
 
     if (stage !== 'dark' && stage !== 'ready') return;
-    if (holdingRef.current || isTouchActiveRef.current) return;
+    if (holdingRef.current || holdIntentTimerRef.current || isTouchActiveRef.current) return;
     audioEngine.playTap();
     setMissedTapCue((c) => c + 1);
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
@@ -312,20 +331,24 @@ export default function Scene1Universe({
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
       if (missedDoorTimerRef.current) clearTimeout(missedDoorTimerRef.current);
       if (knockResetTimerRef.current) clearTimeout(knockResetTimerRef.current);
+      if (holdIntentTimerRef.current) clearTimeout(holdIntentTimerRef.current);
       stageTimersRef.current.forEach(clearTimeout);
+      audioEngine.cancelPendingHold();
       audioEngine.stopHoldZoom(false);
       tlRef.current?.kill();
     };
   }, []);
 
-  // Pause theme.mp3 quietly right when the 3-knock doors appear & pre-mount paused Scene 2 behind the arch!
+  // Immediately STOP second_scene.mp3 & keep door scene completely silent (only knocks make sound!)
   useEffect(() => {
     if (stage !== 'portal') return;
-    onPauseThemeForDoor?.();
+    onStopSecondSceneForDoor?.();
     onPortalMount?.(true);
     let raf = 0;
     const syncClipToDoor = () => {
@@ -358,7 +381,7 @@ export default function Scene1Universe({
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', onResize);
     };
-  }, [stage, onPortalMount, onPauseThemeForDoor, scene2LayerRef]);
+  }, [stage, onPortalMount, onStopSecondSceneForDoor, scene2LayerRef]);
 
   // Smooth 3D Double-Door Opening Transition (triggered ONLY after 3 consecutive knocks on the door!)
   const openDoubleDoors = () => {
@@ -413,8 +436,7 @@ export default function Scene1Universe({
       tl.to(doorLabelRef.current, { opacity: 0, y: 10, duration: 0.45, ease: 'power2.out' }, 0.08);
     }
 
-    // Soft rising chime + BOTH 3D half-arch doors swing smoothly open away from viewer (±105deg)
-    tl.call(() => audioEngine.playDoorOpenChime(), [], 0.25);
+    // Door scene has NO background music — only wooden knock sound!
     if (doorLeftRef.current) {
       tl.to(doorLeftRef.current, { rotateY: 105, duration: 1.7, ease: 'power2.inOut' }, 0.25);
     }
@@ -475,7 +497,8 @@ export default function Scene1Universe({
     setKnockCount(nextCount);
     setMissedDoorCue(0);
 
-    // Authentic warm wooden door knock sound + soft sparkle chime
+    // Authentic warm wooden door knock sound + unlock theme.mp3 silently on gesture for iPhone Safari!
+    onStartMusic?.();
     audioEngine.playDoorKnock(nextCount);
     try {
       navigator.vibrate?.(nextCount === 3 ? [22, 30, 38] : 22);
@@ -524,14 +547,14 @@ export default function Scene1Universe({
           .to(gapGlowRef.current, { opacity: 0, scaleX: 0.2, duration: 0.32, ease: 'power2.inOut' });
       }
 
-      // Keep generous 3.6s consecutive knock window so mobile taps feel relaxed & natural
+      // Strict consecutive knock window: pausing longer resets streak to 0 so only 3 quick knocks together open it!
       if (knockResetTimerRef.current) clearTimeout(knockResetTimerRef.current);
       knockResetTimerRef.current = setTimeout(() => {
         if (!portalLockedRef.current) {
           knockCountRef.current = 0;
           setKnockCount(0);
         }
-      }, 3600);
+      }, CONSECUTIVE_KNOCK_WINDOW_MS);
     } else {
       // Knock 3: quick anticipatory crack ajar (~16°), then swing wide open smoothly!
       if (doorLeftRef.current) {
