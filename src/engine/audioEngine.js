@@ -25,6 +25,7 @@ class AudioEngine {
     this.holdFailed = false;
     this.holdPrimerGen = 0;
     this.holdPrimed = false;
+    this.holdPendingPlay = null; // waits briefly if 1st-ever decode/resume finishes right after 180ms gate
     this.afterFirstEl = null;
     this.afterFirstFailed = false;
     this.jarBreakEl = null;
@@ -61,6 +62,11 @@ class AudioEngine {
       el.preload = 'auto';
       el.setAttribute('playsinline', '');
       if (onError) el.addEventListener('error', onError);
+      try {
+        el.load();
+      } catch {
+        // ignore
+      }
       return el;
     } catch {
       onError?.();
@@ -160,6 +166,12 @@ class AudioEngine {
         this.buffers[key] = decoded;
         if (key === 'hold' && decoded.duration > 0) {
           this.holdBufferDuration = decoded.duration;
+          // If the user is actively holding on their very first try waiting for decode, play NOW!
+          if (this.holdPendingPlay) {
+            const pending = this.holdPendingPlay;
+            this.holdPendingPlay = null;
+            this._playHoldBufferNow(pending.onEnded);
+          }
         }
       })
       .catch(() => {
@@ -993,8 +1005,18 @@ class AudioEngine {
   }
 
   /**
-   * Silently unlocks Web Audio + holdEl + secondSceneEl directly inside pointerdown/touchstart.
-   * Zero audible sound is produced on a quick click/tap!
+   * Unlocks ONLY second_scene.mp3 silently inside a non-competing user gesture (e.g. touch end or outside tap).
+   */
+  unlockSecondSceneOnGesture() {
+    if (this.secondSceneUnlocked || !this.secondSceneEl || this.secondSceneFailed) return;
+    if (this.pausedForDoor || this.themeAllowed) return;
+    this.secondSceneUnlocked = true;
+    this._primeSilentEl(this.secondSceneEl, () => this.secondSceneActive);
+  }
+
+  /**
+   * Silently unlocks Web Audio + holdEl directly inside pointerdown/touchstart.
+   * Zero competing audio elements and ZERO audible sound on a quick click/tap!
    */
   primeHoldGesture() {
     this.preload();
@@ -1005,24 +1027,20 @@ class AudioEngine {
       this._decodeKey('jarBreak');
     }
 
-    // Unlock second_scene.mp3 silently once on gesture so it works on iPhone Safari after after_first_scene.wav ends
-    if (!this.secondSceneUnlocked && this.secondSceneEl && !this.secondSceneFailed && !this.pausedForDoor && !this.themeAllowed) {
-      this.secondSceneUnlocked = true;
-      this._primeSilentEl(this.secondSceneEl, () => this.secondSceneActive);
-    }
-
-    // Silently start holdEl muted so HTML5 playback is authorized even after the 180ms hold-intent delay
+    // Exclusively start holdEl muted so HTML5 playback is authorized after the 180ms hold-intent delay
     const gen = ++this.holdPrimerGen;
     this.holdPrimed = true;
     if (this.holdEl && !this.holdFailed && (!ctx || ctx.state !== 'running' || !this.buffers.hold)) {
       try {
         this.holdEl.muted = true;
         this.holdEl.volume = 0;
-        this.holdEl.currentTime = 0;
+        if (this.holdEl.currentTime > 0.02) {
+          this.holdEl.currentTime = 0;
+        }
         const p = this.holdEl.play();
         if (p && typeof p.then === 'function') {
           p.then(() => {
-            if (this.holdPrimerGen !== gen || !this.holdPrimed) {
+            if (this.holdPrimerGen !== gen || (!this.holdPrimed && !this.holdPendingPlay)) {
               this.holdEl.pause();
               this.holdEl.currentTime = 0;
             }
@@ -1042,6 +1060,7 @@ class AudioEngine {
    */
   cancelPendingHold() {
     this.holdPrimed = false;
+    this.holdPendingPlay = null;
     this.holdPrimerGen++;
     if (this.holdEl) {
       try {
@@ -1055,16 +1074,53 @@ class AudioEngine {
     }
   }
 
+  _playHoldBufferNow(onEnded) {
+    if (!this.ctx || !this.buffers.hold || this.explicitlyMuted) return false;
+    if (this.holdEl) {
+      try {
+        this.holdEl.onended = null;
+        this.holdEl.pause();
+        this.holdEl.currentTime = 0;
+        this.holdEl.muted = false;
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.buffers.hold;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(1.0, this.ctx.currentTime);
+      src.connect(gain);
+      gain.connect(this.ctx.destination);
+      this.holdSource = src;
+      this.holdStartCtxTime = this.ctx.currentTime;
+      this.holdBufferDuration = this.buffers.hold.duration || 4.389;
+      src.onended = () => {
+        if (this.holdSource === src) {
+          this.holdSource = null;
+          onEnded?.();
+        }
+      };
+      src.start(0);
+      return true;
+    } catch {
+      this.holdSource = null;
+      return false;
+    }
+  }
+
   /**
    * Starts /music/press_and_hold.wav audibly from 0:00 once hold intent is confirmed.
-   * Prefers zero-latency decoded Web Audio buffer when ready; otherwise unmutes & restarts
-   * the already-gesture-unlocked HTML5 <audio> element.
+   * Works reliably even on the VERY FIRST hold via Web Audio buffer (including waiting a few ms
+   * if first-ever decode/resume is still finishing) OR the already-unlocked HTML5 <audio> element.
    */
   startHoldZoom(onEnded) {
     if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
     this.preload();
     this.holdPrimed = false;
-    this.holdPrimerGen++;
+    this.holdPendingPlay = null;
+    const startGen = ++this.holdPrimerGen;
 
     // Stop any previous Web Audio buffer source without pausing the unlocked HTML5 holdEl!
     if (this.holdSource) {
@@ -1080,56 +1136,71 @@ class AudioEngine {
 
     // 1. PREFERRED: If Web Audio context is running and buffer decoded, sample-accurate start from 0:00!
     if (this.ctx && this.ctx.state === 'running' && this.buffers.hold) {
-      if (this.holdEl) {
-        try {
-          this.holdEl.onended = null;
-          this.holdEl.pause();
-          this.holdEl.currentTime = 0;
-          this.holdEl.muted = false;
-        } catch {
-          // ignore
-        }
-      }
-      try {
-        const src = this.ctx.createBufferSource();
-        src.buffer = this.buffers.hold;
-        const gain = this.ctx.createGain();
-        gain.gain.setValueAtTime(1.0, this.ctx.currentTime);
-        src.connect(gain);
-        gain.connect(this.ctx.destination);
-        this.holdSource = src;
-        this.holdStartCtxTime = this.ctx.currentTime;
-        this.holdBufferDuration = this.buffers.hold.duration || 4.389;
-        src.onended = () => {
-          if (this.holdSource === src) {
-            this.holdSource = null;
-            onEnded?.();
-          }
-        };
-        src.start(0);
-        return;
-      } catch {
-        this.holdSource = null;
-      }
+      if (this._playHoldBufferNow(onEnded)) return;
     }
 
-    // 2. HTML5 <audio> playback of 16-bit PCM press_and_hold.wav (keep unlocked element running seamlessly!)
+    // 2. If Web Audio context was just created on first hold (still resuming or decoding),
+    //    arm holdPendingPlay so press_and_hold.wav starts the instant it's ready!
+    if (this.ctx && !this.buffers.hold) {
+      this._decodeKey('hold');
+      this.holdPendingPlay = { onEnded };
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.holdPendingPlay = { onEnded };
+      this.ctx
+        .resume()
+        .then(() => {
+          if (this.holdPendingPlay && this.buffers.hold) {
+            const pending = this.holdPendingPlay;
+            this.holdPendingPlay = null;
+            this._playHoldBufferNow(pending.onEnded);
+          }
+        })
+        .catch(() => {
+          // keep HTML5 fallback alive
+        });
+    }
+
+    // 3. HTML5 <audio> playback of 16-bit PCM press_and_hold.wav (keep unlocked element running seamlessly!)
     if (this.holdEl && !this.holdFailed) {
       try {
         this.holdEl.onended = () => {
+          this.holdPendingPlay = null;
           onEnded?.();
         };
-        this.holdEl.currentTime = 0;
+        if (this.holdEl.currentTime > 0.02) {
+          this.holdEl.currentTime = 0;
+        }
         this.holdEl.muted = false;
         this.holdEl.volume = 1.0;
-        if (this.holdEl.paused) {
-          const p = this.holdEl.play();
-          if (p && typeof p.catch === 'function') {
-            p.catch((err) => {
-              if (err && err.name === 'AbortError') return;
+        if (!this.holdEl.paused) {
+          // Already playing & unlocked — cancel pending buffer wait so we never double-play!
+          this.holdPendingPlay = null;
+          return;
+        }
+        const p = this.holdEl.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (this.holdPrimerGen !== startGen) {
+              try {
+                this.holdEl.pause();
+                this.holdEl.currentTime = 0;
+              } catch {
+                // ignore
+              }
+              return;
+            }
+            // HTML5 started cleanly — cancel pending buffer wait so we never double-play!
+            if (!this.holdSource) {
+              this.holdPendingPlay = null;
+            }
+          }).catch((err) => {
+            if (err && err.name === 'AbortError') return;
+            // If Web Audio decode is already queued via holdPendingPlay, let it play cleanly!
+            if (!this.holdPendingPlay) {
               this._startSynthHoldZoom();
-            });
-          }
+            }
+          });
         }
         return;
       } catch {
@@ -1137,7 +1208,9 @@ class AudioEngine {
       }
     }
 
-    this._startSynthHoldZoom();
+    if (!this.holdPendingPlay) {
+      this._startSynthHoldZoom();
+    }
   }
 
   getHoldProgress(fallbackPct) {
@@ -1159,6 +1232,8 @@ class AudioEngine {
   }
 
   _stopHoldNodesOnly() {
+    this.holdPendingPlay = null;
+    this.holdPrimerGen++;
     if (this.holdSource) {
       try {
         this.holdSource.onended = null;

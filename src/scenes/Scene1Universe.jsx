@@ -107,10 +107,10 @@ export default function Scene1Universe({
       if (holdingRef.current) {
         const timerNext = Math.min(1, p + dt / HOLD_DURATION_MS);
         p = audioEngine.getHoldProgress(timerNext);
-        if (!reduced && navigator.vibrate && now - lastVibRef.current > Math.max(110, 420 - p * 310)) {
+        if (navigator.vibrate && now - lastVibRef.current > Math.max(110, 380 - p * 270)) {
           lastVibRef.current = now;
           try {
-            navigator.vibrate(14 + Math.round(p * 18));
+            navigator.vibrate(22 + Math.round(p * 20));
           } catch {
             // ignore
           }
@@ -216,8 +216,14 @@ export default function Scene1Universe({
       if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
       holdingRef.current = true;
       holdRef.current = 0;
+      lastVibRef.current = 0;
       setHoldPct(0);
       setIsHolding(true);
+      try {
+        navigator.vibrate?.(24);
+      } catch {
+        // ignore
+      }
       audioEngine.startHoldZoom(() => {
         if (holdingRef.current && stageRef.current === 'dark') {
           triggerBirthSequence();
@@ -227,6 +233,8 @@ export default function Scene1Universe({
   };
 
   const endHold = () => {
+    // Safely unlock second_scene.mp3 on release gesture (zero conflict with press_and_hold.wav!)
+    audioEngine.unlockSecondSceneOnGesture();
     if (stageRef.current === 'ready') {
       triggerBirthSequence();
       return;
@@ -322,6 +330,7 @@ export default function Scene1Universe({
 
     if (stage !== 'dark' && stage !== 'ready') return;
     if (holdingRef.current || holdIntentTimerRef.current || isTouchActiveRef.current) return;
+    audioEngine.unlockSecondSceneOnGesture();
     audioEngine.playTap();
     setMissedTapCue((c) => c + 1);
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
