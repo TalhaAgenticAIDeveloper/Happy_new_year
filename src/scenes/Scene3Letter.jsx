@@ -4,15 +4,180 @@ import gsap from 'gsap';
 import { ArrowRight, Heart } from 'lucide-react';
 import { CONTENT } from '../content.js';
 import { audioEngine } from '../engine/audioEngine.js';
-import TypingText from '../components/TypingText.jsx';
+
+/**
+ * Elegant fountain pen SVG (NO hand — pure luxury stationery pen).
+ * Nib tip is precisely at (5, 51) so it rides directly on the active letter being written.
+ */
+function FountainPen({ visible }) {
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.span
+          aria-hidden="true"
+          initial={{ opacity: 0, x: 10, y: -14, rotate: -10 }}
+          animate={{
+            opacity: 1,
+            x: [0, 1.8, -0.4, 1.2, 0],
+            y: [0, -2.8, 0.4, -1.8, 0],
+            rotate: [-3, 3.5, -1.5, 2.5, -3],
+          }}
+          exit={{ opacity: 0, x: 16, y: -22, rotate: -14, transition: { duration: 0.65, ease: 'easeOut' } }}
+          transition={{
+            opacity: { duration: 0.35 },
+            x: { duration: 0.46, repeat: Infinity, ease: 'easeInOut' },
+            y: { duration: 0.42, repeat: Infinity, ease: 'easeInOut' },
+            rotate: { duration: 0.48, repeat: Infinity, ease: 'easeInOut' },
+          }}
+          className="pointer-events-none absolute z-30 select-none"
+          style={{
+            left: '-5px',
+            bottom: '-2px',
+            width: '44px',
+            height: '44px',
+            transformOrigin: '5px 39px',
+            filter: 'drop-shadow(2px 4px 6px rgba(48, 16, 34, 0.28))',
+          }}
+        >
+          {/* Tiny warm ink-tip sparkle gliding on the paper */}
+          <span
+            className="absolute bottom-[1px] left-[2px] h-2 w-2 rounded-full"
+            style={{
+              background: 'radial-gradient(circle, #fff3cc 0%, #f5b4ca 55%, transparent 100%)',
+              boxShadow: '0 0 8px rgba(245, 200, 140, 0.9)',
+            }}
+          />
+          <svg viewBox="0 0 56 56" className="h-full w-full overflow-visible">
+            <defs>
+              <linearGradient id="penBarrel" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#6f2847" />
+                <stop offset="45%" stopColor="#42152c" />
+                <stop offset="100%" stopColor="#260a1b" />
+              </linearGradient>
+              <linearGradient id="penGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#fff2cf" />
+                <stop offset="50%" stopColor="#dfb168" />
+                <stop offset="100%" stopColor="#9e6d36" />
+              </linearGradient>
+              <linearGradient id="penNib" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#ffe7b5" />
+                <stop offset="55%" stopColor="#d9aa65" />
+                <stop offset="100%" stopColor="#a37039" />
+              </linearGradient>
+            </defs>
+
+            {/* Tapered burgundy lacquer barrel */}
+            <path
+              d="M47 4 C51 4 53 7 52 10 L23 39 L17 33 L46 4 Z"
+              fill="url(#penBarrel)"
+              stroke="#8c3b5e"
+              strokeWidth="0.6"
+            />
+            {/* Soft glossy barrel highlight */}
+            <path
+              d="M45 7 L21 31"
+              stroke="rgba(255, 232, 238, 0.42)"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+            {/* Champagne-gold cap ring */}
+            <path
+              d="M36.5 13.5 L42.5 19.5"
+              stroke="url(#penGold)"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            {/* Gold pocket clip */}
+            <path
+              d="M48 6 L37 17"
+              stroke="url(#penGold)"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+            {/* Gold grip collar */}
+            <path
+              d="M17 33 L23 39 L19.5 42.5 L13.5 36.5 Z"
+              fill="url(#penGold)"
+            />
+            {/* Pointed gold fountain nib */}
+            <path
+              d="M13.5 36.5 L19.5 42.5 L13 48.2 L5.5 50.5 L7.8 43 Z"
+              fill="url(#penNib)"
+              stroke="#7e5326"
+              strokeWidth="0.6"
+            />
+            {/* Nib ink slit & breather hole */}
+            <line x1="6.4" y1="49.6" x2="13.5" y2="42.5" stroke="#3c1b1f" strokeWidth="0.85" />
+            <circle cx="14" cy="42" r="1.25" fill="#3c1b1f" />
+          </svg>
+        </motion.span>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/**
+ * Unstoppable handwritten pen-writer (zero tap-to-skip, zero freeze on mobile touches).
+ * Always writes smoothly to completion, then fades out the fountain pen.
+ */
+function PenLetterWriter({ text, speedMs = 38, active = false, paused = false, onProgress, onComplete }) {
+  const [count, setCount] = useState(0);
+  const doneRef = useRef(false);
+  const onProgressRef = useRef(onProgress);
+  const onCompleteRef = useRef(onComplete);
+  onProgressRef.current = onProgress;
+  onCompleteRef.current = onComplete;
+
+  useEffect(() => {
+    if (!active || paused || doneRef.current) return;
+    if (count >= text.length) {
+      doneRef.current = true;
+      onCompleteRef.current?.();
+      return;
+    }
+
+    const ch = text[count];
+    let delay = speedMs;
+    if (ch === '\n') delay = speedMs * 4.4;
+    else if (ch === '.' || ch === '!' || ch === '?') delay = speedMs * 4.8;
+    else if (ch === ',') delay = speedMs * 2.4;
+
+    const timer = setTimeout(() => {
+      const next = count + 1;
+      setCount(next);
+      onProgressRef.current?.(next / Math.max(1, text.length));
+      if (next >= text.length && !doneRef.current) {
+        doneRef.current = true;
+        onCompleteRef.current?.();
+      }
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [active, paused, count, text, speedMs]);
+
+  const displayed = text.slice(0, count);
+  const isWriting = active && count < text.length;
+
+  return (
+    <span className="whitespace-pre-wrap">
+      {displayed}
+      <span className="relative inline-block h-[1em] w-0 align-baseline">
+        <FountainPen visible={isWriting} />
+      </span>
+    </span>
+  );
+}
 
 export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
   // stages: 'sealed' -> 'cracking' -> 'opening' -> 'reading' -> 'petals'
   const [stage, setStage] = useState('sealed');
   const [showHint, setShowHint] = useState(false);
   const [typingDone, setTypingDone] = useState(false);
-  const [completeSignal, setCompleteSignal] = useState(0);
 
+  const stageRef = useRef('sealed');
+  stageRef.current = stage;
+  const openTimersRef = useRef([]);
+  const tlRef = useRef(null);
   const sealLeftRef = useRef(null);
   const sealRightRef = useRef(null);
   const flapRef = useRef(null);
@@ -49,6 +214,14 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
     []
   );
 
+  // Cleanup any pending timers or GSAP timeline cleanly on unmount
+  useEffect(() => {
+    return () => {
+      openTimersRef.current.forEach(clearTimeout);
+      tlRef.current?.kill();
+    };
+  }, []);
+
   // Gentle 8-second hint if envelope stays closed
   useEffect(() => {
     if (stage !== 'sealed' || isPaused) return;
@@ -56,7 +229,7 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
     return () => clearTimeout(t);
   }, [stage, isPaused]);
 
-  // Smooth auto-scroll inside the paper as typing progresses
+  // Smooth auto-scroll inside the paper so the moving fountain pen stays in view
   const handleTypingProgress = () => {
     const el = scrollBoxRef.current;
     if (!el) return;
@@ -65,21 +238,25 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
     }
   };
 
-  // Trigger wax crack + 3D flap open + paper rise sequence with GSAP
+  // Trigger wax crack + 3D flap open + guaranteed transition to 'reading' (never gets stuck on mobile!)
   const handleOpenEnvelope = () => {
-    if (stage !== 'sealed') return;
+    if (stageRef.current !== 'sealed') return;
+    stageRef.current = 'cracking';
     setShowHint(false);
     setStage('cracking');
     audioEngine.playEnvelopeCrack();
 
+    tlRef.current?.kill();
     const tl = gsap.timeline();
+    tlRef.current = tl;
+
     if (sealLeftRef.current && sealRightRef.current) {
       tl.to(sealLeftRef.current, {
         x: -18,
         y: 12,
         rotation: -28,
         opacity: 0,
-        duration: 0.65,
+        duration: 0.6,
         ease: 'power2.out',
       }).to(
         sealRightRef.current,
@@ -88,49 +265,56 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
           y: 14,
           rotation: 26,
           opacity: 0,
-          duration: 0.65,
+          duration: 0.6,
           ease: 'power2.out',
         },
         '<'
       );
     }
 
-    tl.call(() => {
-      setStage('opening');
-      audioEngine.playPaperUnfold();
-    });
-
     if (flapRef.current) {
-      tl.to(flapRef.current, {
-        rotateX: 180,
-        duration: 0.95,
-        ease: 'power2.inOut',
-      });
+      tl.to(
+        flapRef.current,
+        {
+          rotateX: 180,
+          duration: 0.9,
+          ease: 'power2.inOut',
+        },
+        0.58
+      );
     }
 
-    tl.to({}, { duration: 0.45 }).call(() => {
-      setStage('reading');
-    });
+    // Rock-solid timer progression guarantees mobile ALWAYS reaches 'reading' and finishes writing!
+    openTimersRef.current.forEach(clearTimeout);
+    openTimersRef.current = [
+      setTimeout(() => {
+        if (stageRef.current === 'cracking') {
+          stageRef.current = 'opening';
+          setStage('opening');
+          audioEngine.playPaperUnfold();
+        }
+      }, 580),
+      setTimeout(() => {
+        if (stageRef.current !== 'petals') {
+          stageRef.current = 'reading';
+          setStage('reading');
+        }
+      }, 1700),
+    ];
   };
 
-  // After typing finishes, allow comfortable reading and gently enable auto-advance
+  // After typing finishes, show the Continue button and gently enable auto-advance
   useEffect(() => {
     if (!typingDone) return;
     onMarkReady?.();
   }, [typingDone, onMarkReady]);
 
   const handleTransitionOut = () => {
-    if (stage === 'petals') return;
+    if (stageRef.current === 'petals' || !typingDone) return;
+    stageRef.current = 'petals';
     audioEngine.playSoftChime(587.33);
     setStage('petals');
-    setTimeout(() => onComplete?.(), 1350);
-  };
-
-  const handleTapLetter = () => {
-    if (!typingDone) {
-      audioEngine.playTap();
-      setCompleteSignal((s) => s + 1);
-    }
+    openTimersRef.current.push(setTimeout(() => onComplete?.(), 1350));
   };
 
   return (
@@ -203,6 +387,8 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
                 style={{
                   boxShadow:
                     '0 28px 70px rgba(5, 1, 16, 0.7), 0 0 42px rgba(247, 168, 196, 0.25)',
+                  touchAction: 'manipulation',
+                  WebkitTapHighlightColor: 'transparent',
                 }}
               >
                 {/* Back base of envelope */}
@@ -328,7 +514,7 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
         )}
       </AnimatePresence>
 
-      {/* UNFOLDED HANDWRITTEN LETTER STAGE */}
+      {/* UNFOLDED HANDWRITTEN LETTER STAGE — ZERO touch interference while pen writes! */}
       <AnimatePresence>
         {(stage === 'reading' || stage === 'petals') && (
           <motion.div
@@ -342,10 +528,7 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
             transition={{ duration: stage === 'petals' ? 0.7 : 0.95, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-20 flex max-h-[72dvh] w-full max-w-[430px] flex-col items-center"
           >
-            <div
-              onClick={handleTapLetter}
-              className="letter-paper relative flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-2xl border border-[#f5d8a8]/60 px-6 py-7 sm:px-8 sm:py-8"
-            >
+            <div className="letter-paper relative flex max-h-[60dvh] w-full flex-col overflow-hidden rounded-2xl border border-[#f5d8a8]/60 px-6 py-7 sm:px-8 sm:py-8">
               {/* Delicate rose corner ornament */}
               <div className="pointer-events-none flex items-center justify-center pb-3 opacity-60">
                 <span className="h-px w-10 bg-[#c98496]" />
@@ -355,27 +538,19 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
 
               <div
                 ref={scrollBoxRef}
-                className="soft-scroll flex-1 pr-1"
+                className="soft-scroll flex-1 pr-3 pb-4"
               >
                 <p className="font-handwritten text-[24px] leading-[1.68] text-[#451d32] sm:text-[26px]">
-                  <TypingText
+                  <PenLetterWriter
                     text={CONTENT.scene3.letter}
-                    speedMs={34}
+                    speedMs={38}
                     active={stage === 'reading'}
                     paused={isPaused}
-                    completeSignal={completeSignal}
                     onProgress={handleTypingProgress}
                     onComplete={() => setTypingDone(true)}
                   />
                 </p>
               </div>
-
-              {/* Tiny hint at bottom of letter */}
-              {!typingDone && (
-                <p className="mt-3 text-center text-[11px] tracking-[0.14em] text-[#8d526a]/70 uppercase">
-                  {CONTENT.scene3.scrollHint}
-                </p>
-              )}
             </div>
 
             {typingDone && stage === 'reading' && (
