@@ -11,35 +11,11 @@ const HOLD_DURATION_MS = 4389; // Exact duration of /music/press_and_hold.wav (4
 const RING_RADIUS = 54;
 const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
-// Precomputed normalized parametric heart polygon (48 smooth points around origin)
-// x in [-1, 1], top cleft at y = -0.3125, bottom tip at y = +1.0625
-const HEART_NORM_POINTS = Array.from({ length: 48 }, (_, i) => {
-  const t = (i / 48) * Math.PI * 2;
-  const x = Math.pow(Math.sin(t), 3);
-  const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16;
-  return { x, y };
-});
-
-function buildHeartSvgD(cx, cy, scale) {
-  if (scale <= 0.1) return `M ${cx.toFixed(1)} ${cy.toFixed(1)} Z`;
-  let d = '';
-  for (let i = 0; i < HEART_NORM_POINTS.length; i++) {
-    const pt = HEART_NORM_POINTS[i];
-    const px = cx + pt.x * scale;
-    const py = cy + pt.y * scale;
-    d += i === 0 ? `M ${px.toFixed(1)} ${py.toFixed(1)}` : ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
-  }
-  return `${d} Z`;
-}
-
-function buildHeartCssClip(cx, cy, scale) {
-  return `path('${buildHeartSvgD(cx, cy, scale)}')`;
-}
-
 export default function Scene1Universe({
   isPaused,
   onStartMusic,
   onStartThemeAfterBlast,
+  onPauseThemeForDoor,
   onEnter,
   onPortalMount,
   scene2LayerRef,
@@ -52,21 +28,27 @@ export default function Scene1Universe({
   const [holdPct, setHoldPct] = useState(0); // 0..1 ring progress
   const [isHolding, setIsHolding] = useState(false);
   const [missedTapCue, setMissedTapCue] = useState(0);
-  const [portalOpening, setPortalOpening] = useState(false);
+  const [doorOpening, setDoorOpening] = useState(false);
+  const [knockCount, setKnockCount] = useState(0); // 0 -> 1 -> 2 -> 3
+  const [knockEffects, setKnockEffects] = useState([]); // hearts + ripples popping right at tap spot!
+  const [missedDoorCue, setMissedDoorCue] = useState(0);
 
   const missedTimerRef = useRef(null);
+  const missedDoorTimerRef = useRef(null);
+  const knockResetTimerRef = useRef(null);
+  const knockIdRef = useRef(0);
+  const knockCountRef = useRef(0);
   const stageTimersRef = useRef([]);
   const portalLockedRef = useRef(false);
   const starBtnRef = useRef(null);
   const isTouchActiveRef = useRef(false);
   const activePointerIdRef = useRef(null);
-  const heartBtnRef = useRef(null);
-  const heartLabelRef = useRef(null);
-  const orbitWrapRef = useRef(null);
-  const ring1Ref = useRef(null);
-  const ring2Ref = useRef(null);
-  const outlineSvgPathRef = useRef(null);
-  const outlineSvgWrapRef = useRef(null);
+
+  const doorFrameRef = useRef(null);
+  const doorLeftRef = useRef(null);
+  const doorRightRef = useRef(null);
+  const gapGlowRef = useRef(null);
+  const doorLabelRef = useRef(null);
   const nameWrapRef = useRef(null);
   const tlRef = useRef(null);
 
@@ -86,23 +68,6 @@ export default function Scene1Universe({
   const dustPullRef = useRef([]);
   const warpStarsRef = useRef([]);
   const nebulaeRef = useRef([]);
-
-  // Orbiting tiny golden & pink sparkles encircling the large glowing heart
-  const orbitSparkles = useMemo(
-    () =>
-      Array.from({ length: 8 }, (_, i) => {
-        const angle = (i / 8) * Math.PI * 2;
-        return {
-          id: i,
-          left: `${50 + Math.cos(angle) * 48}%`,
-          top: `${50 + Math.sin(angle) * 44}%`,
-          size: i % 2 === 0 ? 7 : 5,
-          color: i % 2 === 0 ? '#ffe7b3' : '#f9b2cd',
-          delay: `${(i * 0.28).toFixed(2)}s`,
-        };
-      }),
-    []
-  );
 
   // Gentle delayed cue: "Ise tham lo... aur jadoo dekho ❤️"
   useEffect(() => {
@@ -316,9 +281,19 @@ export default function Scene1Universe({
   };
 
   const handleOutsideTap = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+
+    // Outside tap during the 3-knock doorway shows a sweet nudge (does NOT count as a knock!)
+    if (stage === 'portal' && !portalLockedRef.current) {
+      audioEngine.playTap();
+      setMissedDoorCue((c) => c + 1);
+      if (missedDoorTimerRef.current) clearTimeout(missedDoorTimerRef.current);
+      missedDoorTimerRef.current = setTimeout(() => setMissedDoorCue(0), 2200);
+      return;
+    }
+
     if (stage !== 'dark' && stage !== 'ready') return;
     if (holdingRef.current || isTouchActiveRef.current) return;
-    if (e.button !== undefined && e.button !== 0) return;
     audioEngine.playTap();
     setMissedTapCue((c) => c + 1);
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
@@ -330,93 +305,91 @@ export default function Scene1Universe({
   useEffect(() => {
     return () => {
       if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
+      if (missedDoorTimerRef.current) clearTimeout(missedDoorTimerRef.current);
+      if (knockResetTimerRef.current) clearTimeout(knockResetTimerRef.current);
       stageTimersRef.current.forEach(clearTimeout);
       audioEngine.stopHoldZoom(false);
       tlRef.current?.kill();
     };
   }, []);
 
-  // Pre-mount paused Scene 2 on top, completely clipped to a 0-scale heart before tap!
+  // Pause theme.mp3 quietly right when the 3-knock doors appear & pre-mount paused Scene 2 behind the arch!
   useEffect(() => {
     if (stage !== 'portal') return;
+    onPauseThemeForDoor?.();
     onPortalMount?.(true);
     let raf = 0;
-    const initHiddenHeartClip = () => {
+    const syncClipToDoor = () => {
       const layer = scene2LayerRef?.current;
-      const btn = heartBtnRef.current;
-      if (!layer || !btn) {
-        raf = requestAnimationFrame(initHiddenHeartClip);
+      const frame = doorFrameRef.current;
+      if (!layer || !frame) {
+        raf = requestAnimationFrame(syncClipToDoor);
         return;
       }
-      const r = btn.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const zeroClip = buildHeartCssClip(cx, cy, 0);
-      layer.style.clipPath = zeroClip;
-      layer.style.WebkitClipPath = zeroClip;
-      layer.style.opacity = '0';
+      const r = frame.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const top = Math.max(0, r.top + 3);
+      const right = Math.max(0, vw - r.right + 3);
+      const bottom = Math.max(0, vh - r.bottom + 3);
+      const left = Math.max(0, r.left + 3);
+      const topR = Math.round(r.width / 2);
+      const clipVal = `inset(${top}px ${right}px ${bottom}px ${left}px round ${topR}px ${topR}px 20px 20px)`;
+      layer.style.clipPath = clipVal;
+      layer.style.WebkitClipPath = clipVal;
+      layer.style.opacity = '1';
       layer.style.pointerEvents = 'none';
     };
-    raf = requestAnimationFrame(initHiddenHeartClip);
-    return () => cancelAnimationFrame(raf);
-  }, [stage, onPortalMount, scene2LayerRef]);
+    raf = requestAnimationFrame(syncClipToDoor);
+    const onResize = () => {
+      if (!portalLockedRef.current) syncClipToDoor();
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [stage, onPortalMount, onPauseThemeForDoor, scene2LayerRef]);
 
-  // "THROUGH MY HEART" TRANSITION (single GSAP timeline, zero white/light flash, zero remount!)
-  const handleEnterThroughHeart = () => {
-    if (stage !== 'portal' || portalLockedRef.current) return;
+  // Smooth 3D Double-Door Opening Transition (triggered ONLY after 3 consecutive knocks on the door!)
+  const openDoubleDoors = () => {
+    if (portalLockedRef.current) return;
     portalLockedRef.current = true;
-    setPortalOpening(true);
+    setDoorOpening(true);
+    if (knockResetTimerRef.current) clearTimeout(knockResetTimerRef.current);
 
     const layer = scene2LayerRef?.current;
-
-    // Reduced motion: simple calm crossfade straight into Scene 2
-    if (reduced) {
-      audioEngine.playHeartbeat(0.75);
-      if (layer) {
-        layer.style.clipPath = 'none';
-        layer.style.WebkitClipPath = 'none';
-        gsap.fromTo(layer, { opacity: 0 }, { opacity: 1, duration: 0.75, onComplete: () => onEnter?.() });
-      } else {
-        onEnter?.();
-      }
-      return;
-    }
-
+    const frame = doorFrameRef.current;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const r = heartBtnRef.current?.getBoundingClientRect();
-    const cx = r ? r.left + r.width / 2 : vw / 2;
-    const cy = r ? r.top + r.height * 0.48 : vh * 0.46;
+    const r = frame?.getBoundingClientRect() || {
+      top: vh * 0.29,
+      right: vw * 0.5 + 88,
+      bottom: vh * 0.29 + 240,
+      left: vw * 0.5 - 88,
+      width: 176,
+    };
+    const top = Math.max(0, r.top + 3);
+    const right = Math.max(0, vw - r.right + 3);
+    const bottom = Math.max(0, vh - r.bottom + 3);
+    const left = Math.max(0, r.left + 3);
+    const topR = Math.round(r.width / 2);
 
-    // Guarantee heart covers ALL 4 screen corners + top cleft dips well past y = 0
-    const maxCorner = Math.max(
-      Math.hypot(cx, cy),
-      Math.hypot(vw - cx, cy),
-      Math.hypot(cx, vh - cy),
-      Math.hypot(vw - cx, vh - cy)
-    );
-    const endScale = Math.max((cy + 48) / 0.31, (maxCorner + 70) / 0.78);
-
-    const proxy = { s: 0 };
-    const syncHeartMask = () => {
-      const d = buildHeartSvgD(cx, cy, proxy.s);
-      if (layer) {
-        const clipVal = `path('${d}')`;
-        layer.style.clipPath = clipVal;
-        layer.style.WebkitClipPath = clipVal;
-      }
-      if (outlineSvgPathRef.current) {
-        outlineSvgPathRef.current.setAttribute('d', d);
-      }
+    const clipProxy = { t: top, r: right, b: bottom, l: left, tr: topR, br: 20 };
+    const applyClip = () => {
+      if (!layer) return;
+      const val = `inset(${clipProxy.t.toFixed(1)}px ${clipProxy.r.toFixed(1)}px ${clipProxy.b.toFixed(1)}px ${clipProxy.l.toFixed(1)}px round ${clipProxy.tr.toFixed(1)}px ${clipProxy.tr.toFixed(1)}px ${clipProxy.br.toFixed(1)}px ${clipProxy.br.toFixed(1)}px)`;
+      layer.style.clipPath = val;
+      layer.style.WebkitClipPath = val;
     };
 
-    // Start cleanly hidden at scale 0 (zero flash)
-    syncHeartMask();
-    if (layer) layer.style.opacity = '0';
+    if (layer) {
+      applyClip();
+      layer.style.opacity = '1';
+    }
 
     const tl = gsap.timeline({
       onComplete: () => {
-        // Remove clip completely so Scene 2 fills the entire view cleanly with zero remount
         if (layer) {
           layer.style.clipPath = 'none';
           layer.style.WebkitClipPath = 'none';
@@ -426,83 +399,141 @@ export default function Scene1Universe({
     });
     tlRef.current = tl;
 
-    // 1. 0.0 -> 0.8s: heart beats TWICE (stronger each time), soft rings radiate out, text fades
-    tl.call(() => audioEngine.playHeartbeat(0.75), [], 0);
-    if (heartBtnRef.current) {
-      tl.to(heartBtnRef.current, { scale: 1.24, duration: 0.14, ease: 'power2.out' }, 0)
-        .to(heartBtnRef.current, { scale: 0.96, duration: 0.18, ease: 'power2.inOut' }, 0.14);
+    // Fade invitation label cleanly
+    if (doorLabelRef.current) {
+      tl.to(doorLabelRef.current, { opacity: 0, y: 10, duration: 0.45, ease: 'power2.out' }, 0.08);
     }
-    if (ring1Ref.current) {
+
+    // Soft rising chime + BOTH 3D half-arch doors swing smoothly open away from viewer (±105deg)
+    tl.call(() => audioEngine.playDoorOpenChime(), [], 0.25);
+    if (doorLeftRef.current) {
+      tl.to(doorLeftRef.current, { rotateY: 105, duration: 1.7, ease: 'power2.inOut' }, 0.25);
+    }
+    if (doorRightRef.current) {
+      tl.to(doorRightRef.current, { rotateY: -105, duration: 1.7, ease: 'power2.inOut' }, 0.25);
+    }
+    if (gapGlowRef.current) {
       tl.fromTo(
-        ring1Ref.current,
-        { scale: 0.85, opacity: 0.78 },
-        { scale: 2.5, opacity: 0, duration: 0.72, ease: 'power2.out' },
-        0.04
+        gapGlowRef.current,
+        { opacity: 0, scaleX: 0.2 },
+        { opacity: 0.42, scaleX: 1, duration: 0.7, ease: 'power2.out' },
+        0.35
+      ).to(
+        gapGlowRef.current,
+        { opacity: 0, scaleX: 1.6, duration: 0.7, ease: 'power2.inOut' },
+        1.15
       );
     }
 
-    tl.call(() => audioEngine.playHeartbeat(1.18), [], 0.36);
-    if (heartBtnRef.current) {
-      tl.to(heartBtnRef.current, { scale: 1.42, duration: 0.16, ease: 'power2.out' }, 0.36)
-        .to(heartBtnRef.current, { scale: 1.05, duration: 0.24, ease: 'power2.inOut' }, 0.52);
-    }
-    if (ring2Ref.current) {
-      tl.fromTo(
-        ring2Ref.current,
-        { scale: 0.85, opacity: 0.9 },
-        { scale: 3.1, opacity: 0, duration: 0.82, ease: 'power2.out' },
-        0.4
-      );
-    }
-    if (heartLabelRef.current) {
-      tl.to(heartLabelRef.current, { opacity: 0, y: 12, duration: 0.48, ease: 'power2.out' }, 0.12);
-    }
-    if (orbitWrapRef.current) {
-      tl.to(orbitWrapRef.current, { opacity: 0, scale: 1.25, duration: 0.55, ease: 'power2.out' }, 0.2);
-    }
-
-    // 2. 0.8 -> 1.8s: center of the heart becomes a window showing Scene 2's stars!
+    // Camera smoothly walks forward THROUGH the open doorway into Scene 2!
     if (layer) {
-      tl.set(layer, { opacity: 1 }, 0.8);
-    }
-    if (outlineSvgWrapRef.current) {
-      tl.fromTo(
-        outlineSvgWrapRef.current,
-        { opacity: 0 },
-        { opacity: 0.95, duration: 0.3, ease: 'power2.out' },
-        0.8
+      tl.to(
+        clipProxy,
+        {
+          t: 0,
+          r: 0,
+          b: 0,
+          l: 0,
+          tr: 0,
+          br: 0,
+          duration: 1.45,
+          ease: 'power2.in',
+          onUpdate: applyClip,
+        },
+        1.95
       );
     }
-    tl.to(
-      proxy,
-      {
-        s: Math.min(82, vw * 0.22),
-        duration: 1.0,
-        ease: 'power2.out',
-        onUpdate: syncHeartMask,
-      },
-      0.8
-    );
-    if (heartBtnRef.current) {
-      tl.to(heartBtnRef.current, { opacity: 0, scale: 1.32, duration: 0.36, ease: 'power2.out' }, 0.78);
-    }
-
-    // 3. 1.8 -> 3.2s: heart window grows smoothly beyond all screen corners & rose-gold outline tracks its edge
-    tl.to(
-      proxy,
-      {
-        s: endScale,
-        duration: 1.4,
-        ease: 'power2.in',
-        onUpdate: syncHeartMask,
-      },
-      1.8
-    );
-    if (outlineSvgWrapRef.current) {
-      tl.to(outlineSvgWrapRef.current, { opacity: 0, duration: 0.45, ease: 'power2.out' }, 2.75);
+    if (frame) {
+      tl.to(frame, { scale: 4.8, opacity: 0, duration: 1.45, ease: 'power2.in' }, 1.95);
     }
     if (nameWrapRef.current) {
-      tl.to(nameWrapRef.current, { y: -48, opacity: 0, duration: 0.95, ease: 'power2.inOut' }, 1.9);
+      tl.to(nameWrapRef.current, { y: -52, opacity: 0, duration: 1.05, ease: 'power2.inOut' }, 1.95);
+    }
+  };
+
+  // Handle a knock STRICTLY on the door — spawns heart & ripple right at tap point + wood knock SFX!
+  const handleDoorKnock = (e) => {
+    e.stopPropagation();
+    if (stage !== 'portal' || portalLockedRef.current) return;
+
+    const frame = doorFrameRef.current;
+    const rect = frame?.getBoundingClientRect();
+    const x = rect ? e.clientX - rect.left : 88;
+    const y = rect ? e.clientY - rect.top : 120;
+
+    const nextCount = Math.min(3, knockCountRef.current + 1);
+    knockCountRef.current = nextCount;
+    setKnockCount(nextCount);
+    setMissedDoorCue(0);
+
+    // Authentic warm wooden door knock sound + soft sparkle chime
+    audioEngine.playDoorKnock(nextCount);
+    try {
+      navigator.vibrate?.(nextCount === 3 ? [22, 30, 38] : 22);
+    } catch {
+      // ignore
+    }
+
+    // Spawn floating glowing heart + ripple right where her finger knocked!
+    const id = ++knockIdRef.current;
+    const driftX = (Math.random() - 0.5) * 34;
+    setKnockEffects((prev) => [...prev.slice(-6), { id, x, y, driftX }]);
+    setTimeout(() => {
+      setKnockEffects((prev) => prev.filter((item) => item.id !== id));
+    }, 1150);
+
+    // Playful tactile door recoil + REALISTIC knock crack-open-and-shut animation!
+    if (frame) {
+      gsap.fromTo(
+        frame,
+        { scale: 0.965 },
+        { scale: 1, duration: 0.34, ease: 'back.out(2.2)' }
+      );
+    }
+
+    if (nextCount < 3) {
+      // Knock 1 cracks slightly ajar (~11°); Knock 2 peeks wider (~22°) revealing stars, then shuts softly!
+      const peekAngle = nextCount === 1 ? 11 : 22;
+      const peakGlow = nextCount === 1 ? 0.28 : 0.48;
+
+      if (doorLeftRef.current) {
+        gsap.killTweensOf(doorLeftRef.current);
+        gsap.timeline()
+          .to(doorLeftRef.current, { rotateY: peekAngle, duration: 0.14, ease: 'power2.out' })
+          .to(doorLeftRef.current, { rotateY: 0, duration: 0.36, ease: 'elastic.out(1, 0.7)' });
+      }
+      if (doorRightRef.current) {
+        gsap.killTweensOf(doorRightRef.current);
+        gsap.timeline()
+          .to(doorRightRef.current, { rotateY: -peekAngle, duration: 0.14, ease: 'power2.out' })
+          .to(doorRightRef.current, { rotateY: 0, duration: 0.36, ease: 'elastic.out(1, 0.7)' });
+      }
+      if (gapGlowRef.current) {
+        gsap.killTweensOf(gapGlowRef.current);
+        gsap.timeline()
+          .to(gapGlowRef.current, { opacity: peakGlow, scaleX: nextCount === 1 ? 0.35 : 0.6, duration: 0.14, ease: 'power2.out' })
+          .to(gapGlowRef.current, { opacity: 0, scaleX: 0.2, duration: 0.32, ease: 'power2.inOut' });
+      }
+
+      // Keep generous 3.6s consecutive knock window so mobile taps feel relaxed & natural
+      if (knockResetTimerRef.current) clearTimeout(knockResetTimerRef.current);
+      knockResetTimerRef.current = setTimeout(() => {
+        if (!portalLockedRef.current) {
+          knockCountRef.current = 0;
+          setKnockCount(0);
+        }
+      }, 3600);
+    } else {
+      // Knock 3: quick anticipatory crack ajar (~16°), then swing wide open smoothly!
+      if (doorLeftRef.current) {
+        gsap.killTweensOf(doorLeftRef.current);
+        gsap.to(doorLeftRef.current, { rotateY: 16, duration: 0.16, ease: 'power2.out' });
+      }
+      if (doorRightRef.current) {
+        gsap.killTweensOf(doorRightRef.current);
+        gsap.to(doorRightRef.current, { rotateY: -16, duration: 0.16, ease: 'power2.out' });
+      }
+      setTimeout(() => openDoubleDoors(), 240);
     }
   };
 
@@ -1045,146 +1076,192 @@ export default function Scene1Universe({
           )}
         </AnimatePresence>
 
-        {/* STEP 6: "THROUGH MY HEART" — ONE LARGE GLOWING BEATING HEART + ORBITING SPARKLES */}
+        {/* STEP 6: 3-KNOCK 3D ARCHED DOUBLE DOORS */}
         <AnimatePresence>
           {showHeartPortal && (
             <motion.div
-              key="heart-portal"
-              initial={{ opacity: 0, scale: 0.78 }}
+              key="double-door-portal"
+              initial={{ opacity: 0, scale: 0.84 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 1.0, ease: [0.22, 1, 0.36, 1] }}
-              className="fixed inset-x-0 top-[31%] z-30 flex flex-col items-center justify-center px-6 sm:top-[32%]"
+              className="fixed inset-x-0 top-[29%] z-30 flex flex-col items-center justify-center px-6 sm:top-[30%]"
             >
-              <div className="relative flex h-[220px] w-[220px] items-center justify-center sm:h-[246px] sm:w-[246px]">
-                {/* Soft heartbeat pulse rings emitted on double-beat */}
-                <span
-                  ref={ring1Ref}
-                  className="pointer-events-none absolute h-32 w-32 rounded-full border-2 border-[#f7b2cd]/80 opacity-0"
-                  style={{ boxShadow: '0 0 22px rgba(247,168,196,0.65)' }}
-                />
-                <span
-                  ref={ring2Ref}
-                  className="pointer-events-none absolute h-32 w-32 rounded-full border-2 border-[#ffe6b0]/85 opacity-0"
-                  style={{ boxShadow: '0 0 28px rgba(245,216,168,0.75)' }}
+              {/* Arch Door Frame + Two Real 3D Half-Arch Door Panels */}
+              <div
+                ref={doorFrameRef}
+                onClick={handleDoorKnock}
+                role="button"
+                tabIndex={0}
+                aria-label="Knock 3 times on the door"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') handleDoorKnock(e);
+                }}
+                className="relative h-[238px] w-[176px] cursor-pointer select-none focus:outline-none sm:h-[264px] sm:w-[196px]"
+                style={{
+                  willChange: 'transform, opacity',
+                  WebkitTapHighlightColor: 'transparent',
+                }}
+              >
+                {/* Hollow outer gold arch border (real Scene 2 shines directly through!) */}
+                <div
+                  className="pointer-events-none absolute inset-0 z-10 rounded-t-[98px] rounded-b-[20px] border-[3px] border-[#f6dfb0]/90"
+                  style={{
+                    boxShadow: '0 0 28px rgba(245, 216, 168, 0.34)',
+                  }}
                 />
 
-                {/* Orbiting tiny sparkles circling gently around the heart */}
+                {/* Soft warm glow STRICTLY from the widening seam gap when doors open */}
                 <div
-                  ref={orbitWrapRef}
-                  className="pointer-events-none absolute inset-0"
+                  ref={gapGlowRef}
+                  className="pointer-events-none absolute inset-[3px] z-10 origin-center rounded-t-[95px] rounded-b-[17px] opacity-0 will-change-transform"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse 20% 72% at 50% 50%, rgba(255, 238, 198, 0.85) 0%, rgba(247, 178, 208, 0.28) 52%, transparent 100%)',
+                  }}
+                />
+
+                {/* Single perspective parent for rock-solid iPhone Safari 3D doors */}
+                <div
+                  className="pointer-events-none absolute inset-[3px] z-20"
+                  style={{
+                    perspective: '1200px',
+                    WebkitPerspective: '1200px',
+                    transformStyle: 'preserve-3d',
+                    WebkitTransformStyle: 'preserve-3d',
+                  }}
                 >
-                  <motion.div
-                    animate={reduced ? undefined : { rotate: 360 }}
-                    transition={{ duration: 18, repeat: Infinity, ease: 'linear' }}
-                    className="relative h-full w-full"
+                  {/* LEFT HALF-ARCH PANEL (swings +105deg AWAY from viewer) */}
+                  <div
+                    ref={doorLeftRef}
+                    className="absolute inset-y-0 left-0 w-1/2 rounded-tl-[95px] rounded-bl-[17px] border-t border-r border-b border-l border-[#f6dfb0]/80 border-r-[#fff3d2]/90 will-change-transform"
+                    style={{
+                      transformOrigin: 'left center',
+                      WebkitTransformOrigin: 'left center',
+                      backfaceVisibility: 'visible',
+                      WebkitBackfaceVisibility: 'visible',
+                      background:
+                        'linear-gradient(125deg, #c99dc8 0%, #a978b0 52%, #865594 100%)',
+                      boxShadow:
+                        'inset -2px 0 0 rgba(255, 240, 200, 0.78), inset 6px 0 18px rgba(255,255,255,0.22)',
+                    }}
                   >
-                    {orbitSparkles.map((sp) => (
-                      <svg
-                        key={sp.id}
-                        viewBox="0 0 24 24"
-                        className="animate-twinkle absolute -translate-x-1/2 -translate-y-1/2"
-                        style={{
-                          left: sp.left,
-                          top: sp.top,
-                          width: sp.size * 2,
-                          height: sp.size * 2,
-                          '--dur': '2.6s',
-                          '--delay': sp.delay,
-                          filter: `drop-shadow(0 0 6px ${sp.color})`,
-                        }}
-                      >
-                        <path
-                          fill={sp.color}
-                          d="M12 2 L14 9.5 L22 12 L14 14.5 L12 22 L10 14.5 L2 12 L10 9.5 Z"
-                        />
-                      </svg>
-                    ))}
-                  </motion.div>
+                    <div className="absolute top-6 right-2.5 bottom-5 left-3 rounded-tl-[78px] rounded-bl-[10px] border border-[#ffe8c8]/40 bg-white/[0.06]" />
+                    <span
+                      className="absolute top-[55%] right-2 h-2.5 w-2.5 -translate-y-1/2 rounded-full bg-gradient-to-br from-[#fff7dc] to-[#d9a462]"
+                      style={{ boxShadow: '0 0 6px rgba(255,228,160,0.9)' }}
+                    />
+                  </div>
+
+                  {/* RIGHT HALF-ARCH PANEL (swings -105deg AWAY from viewer) */}
+                  <div
+                    ref={doorRightRef}
+                    className="absolute inset-y-0 right-0 w-1/2 rounded-tr-[95px] rounded-br-[17px] border-t border-r border-b border-l border-[#f6dfb0]/80 border-l-[#fff3d2]/90 will-change-transform"
+                    style={{
+                      transformOrigin: 'right center',
+                      WebkitTransformOrigin: 'right center',
+                      backfaceVisibility: 'visible',
+                      WebkitBackfaceVisibility: 'visible',
+                      background:
+                        'linear-gradient(235deg, #c99dc8 0%, #a978b0 52%, #865594 100%)',
+                      boxShadow:
+                        'inset 2px 0 0 rgba(255, 240, 200, 0.78), inset -6px 0 18px rgba(255,255,255,0.22)',
+                    }}
+                  >
+                    <div className="absolute top-6 right-3 bottom-5 left-2.5 rounded-tr-[78px] rounded-br-[10px] border border-[#ffe8c8]/40 bg-white/[0.06]" />
+                    <span
+                      className="absolute top-[55%] left-2 h-2.5 w-2.5 -translate-y-1/2 rounded-full bg-gradient-to-br from-[#fff7dc] to-[#d9a462]"
+                      style={{ boxShadow: '0 0 6px rgba(255,228,160,0.9)' }}
+                    />
+                  </div>
                 </div>
 
-                {/* Large glowing beating heart button (GSAP controls heartbeat/expand on ref directly!) */}
-                <button
-                  ref={heartBtnRef}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleEnterThroughHeart();
-                  }}
-                  disabled={portalOpening}
-                  aria-label="Tap my heart to enter"
-                  className="relative z-10 flex h-40 w-40 cursor-pointer items-center justify-center rounded-full focus:outline-none disabled:pointer-events-none sm:h-44 sm:w-44"
-                >
-                  {/* Ambient rose-gold aura behind the heart */}
+                {/* Hearts & ripples popping right from the exact spot where she knocked! */}
+                {knockEffects.map((ef) => (
                   <div
-                    className="animate-pulse-halo pointer-events-none absolute -inset-6 rounded-full"
-                    style={{
-                      background:
-                        'radial-gradient(circle, rgba(247, 138, 184, 0.52) 0%, rgba(245, 216, 168, 0.22) 48%, transparent 74%)',
-                    }}
-                  />
-                  <motion.svg
-                    viewBox="0 0 120 110"
-                    animate={
-                      portalOpening || reduced
-                        ? undefined
-                        : { scale: [1, 1.07, 1, 1.045, 1] }
-                    }
-                    transition={{ duration: 1.55, repeat: Infinity, ease: 'easeInOut' }}
-                    className="relative h-36 w-36 drop-shadow-[0_0_26px_rgba(244,108,162,0.78)] sm:h-40 sm:w-40"
+                    key={ef.id}
+                    className="pointer-events-none absolute z-30"
+                    style={{ left: ef.x, top: ef.y }}
                   >
-                    <defs>
-                      <radialGradient id="portalHeartGrad" cx="36%" cy="28%" r="74%">
-                        <stop offset="0%" stopColor="#ffd8e8" />
-                        <stop offset="38%" stopColor="#f06ca2" />
-                        <stop offset="82%" stopColor="#ba2b68" />
-                        <stop offset="100%" stopColor="#72184a" />
-                      </radialGradient>
-                    </defs>
-                    <path
-                      fill="url(#portalHeartGrad)"
-                      stroke="#ffe4b5"
-                      strokeWidth="2"
-                      d="M60 98 C60 98 10 68 10 34 C10 18 22 7 36 7 C46 7 54 13 60 22 C66 13 74 7 84 7 C98 7 110 18 110 34 C110 68 60 98 60 98 Z"
+                    {/* Soft ripple ring */}
+                    <motion.span
+                      initial={{ scale: 0.3, opacity: 0.9 }}
+                      animate={{ scale: 2.3, opacity: 0 }}
+                      transition={{ duration: 0.65, ease: 'easeOut' }}
+                      className="absolute -top-5 -left-5 h-10 w-10 rounded-full border-2 border-[#ffe8b3]"
                     />
-                    {/* Soft glossy glass specular highlight */}
-                    <path
-                      fill="none"
-                      stroke="rgba(255,250,245,0.52)"
-                      strokeWidth="3.2"
-                      strokeLinecap="round"
-                      d="M26 30 C28 21 36 16 44 17"
-                    />
-                  </motion.svg>
-                </button>
+                    {/* Glowing floating heart rising upward from her tap */}
+                    <motion.svg
+                      viewBox="0 0 32 30"
+                      initial={{ x: -14, y: -14, scale: 0.45, opacity: 1 }}
+                      animate={{ x: -14 + ef.driftX, y: -96, scale: 1.15, opacity: 0 }}
+                      transition={{ duration: 1.05, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute h-7 w-7 drop-shadow-[0_0_12px_rgba(255,112,166,0.9)]"
+                    >
+                      <path
+                        fill="#ff85b3"
+                        stroke="#fff0f5"
+                        strokeWidth="1"
+                        d="M16 28 C16 28 3 19.5 3 10.5 C3 5.5 7 2 11.2 2 C13.7 2 15.2 3.3 16 4.8 C16.8 3.3 18.3 2 20.8 2 C25 2 29 5.5 29 10.5 C29 19.5 16 28 16 28 Z"
+                      />
+                    </motion.svg>
+                  </div>
+                ))}
               </div>
 
-              {/* Invitation text directly beneath the beating heart */}
-              <p
-                ref={heartLabelRef}
-                className="font-handwritten text-gradient-rose text-glow-gold mt-3 text-center text-[32px] leading-snug sm:text-[37px]"
-              >
-                Mere dil mein aao ❤️
-              </p>
+              {/* Invitation caption + 3 glowing knock dots beneath the doors */}
+              <div ref={doorLabelRef} className="pointer-events-none mt-5 flex flex-col items-center text-center">
+                <AnimatePresence mode="wait">
+                  {missedDoorCue > 0 && !doorOpening ? (
+                    <motion.p
+                      key={`door-miss-${missedDoorCue}`}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      className="font-handwritten text-gradient-rose text-glow-gold text-[26px] leading-snug sm:text-[30px]"
+                    >
+                      Darwaze par knock karo... ✨
+                    </motion.p>
+                  ) : (
+                    <motion.p
+                      key="door-invite"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      className="font-handwritten text-gradient-rose text-glow-gold max-w-[300px] text-[26px] leading-snug sm:max-w-sm sm:text-[30px]"
+                    >
+                      {doorOpening
+                        ? 'Khul raha hai... ❤️'
+                        : 'Mere dil ke darwaze par 3 bar knock karo... aur andar aa jao.'}
+                    </motion.p>
+                  )}
+                </AnimatePresence>
+
+                {/* 3 delicate knock progress dots */}
+                {!doorOpening && (
+                  <div className="mt-3 flex items-center gap-3">
+                    {[1, 2, 3].map((n) => (
+                      <motion.span
+                        key={n}
+                        animate={{
+                          scale: knockCount >= n ? [1, 1.35, 1] : 1,
+                          opacity: knockCount >= n ? 1 : 0.35,
+                        }}
+                        transition={{ duration: 0.35 }}
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{
+                          background: knockCount >= n ? '#ffe5a8' : 'rgba(255,244,232,0.4)',
+                          boxShadow:
+                            knockCount >= n
+                              ? '0 0 12px rgba(255,224,152,0.95), 0 0 22px rgba(247,168,196,0.7)'
+                              : 'none',
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* Full-screen thin rose-gold outline tracking the expanding heart window edge */}
-        <svg
-          ref={outlineSvgWrapRef}
-          className="pointer-events-none fixed inset-0 z-30 h-full w-full opacity-0"
-          style={{
-            filter: 'drop-shadow(0 0 10px rgba(245, 206, 152, 0.85)) drop-shadow(0 0 20px rgba(247, 168, 196, 0.5))',
-          }}
-        >
-          <path
-            ref={outlineSvgPathRef}
-            fill="none"
-            stroke="#f5cfa0"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-        </svg>
 
         {/* Sequential poetic English lines below the moon */}
         <div className="pointer-events-none fixed inset-x-0 bottom-14 z-20 flex flex-col items-center px-6 text-center sm:bottom-16">

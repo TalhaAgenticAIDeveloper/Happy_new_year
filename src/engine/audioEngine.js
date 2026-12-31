@@ -651,6 +651,52 @@ class AudioEngine {
     });
   }
 
+  playDoorKnock(knockIndex = 1) {
+    if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Warm resonant hollow wood thud (slightly higher anticipation per knock 1->2->3)
+    const baseFreq = 115 + knockIndex * 18;
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(baseFreq * 1.45, now);
+    thud.frequency.exponentialRampToValueAtTime(baseFreq * 0.48, now + 0.095);
+    tGain.gain.setValueAtTime(0.0001, now);
+    tGain.gain.linearRampToValueAtTime(0.32, now + 0.006);
+    tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+    thud.connect(tGain);
+    tGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.14);
+
+    // Crisp knuckle tap attack filtered like wooden panel
+    const len = Math.floor(ctx.sampleRate * 0.055);
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.18));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620 + knockIndex * 90, now);
+    bp.Q.setValueAtTime(2.6, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    // Tiny magical fairy shimmer accompanying the floating heart
+    this.playSoftChime(523.25 + knockIndex * 65);
+  }
+
   playDoorOpenChime() {
     if (!this._canPlaySfx()) return;
     const ctx = this.ctx;

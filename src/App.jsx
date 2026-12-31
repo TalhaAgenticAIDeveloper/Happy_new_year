@@ -213,17 +213,23 @@ export default function App() {
     }
   }, [soundChoice]);
 
+  const handlePauseThemeForDoor = useCallback(() => {
+    // Pause theme.mp3 quietly right when the 3-knock doorway appears so knocks ring clearly!
+    audioEngine.setPaused(true);
+  }, []);
+
   const handleEnterUniverse = useCallback(() => {
-    // Keep theme.mp3 flowing seamlessly into Scene 2 without restarting!
+    // Resume theme.mp3 seamlessly as we pass through the open doorway into Scene 2!
     audioEngine.stopAfterFirstScene();
     if (soundChoice !== 'off') {
       if (!audioEngine.enabled) {
         audioEngine.enableWithMusic({ restart: true });
-        setSoundChoice('on');
-        setIsMuted(false);
       } else {
+        audioEngine.ended = false;
         audioEngine.setPaused(false);
       }
+      setSoundChoice('on');
+      setIsMuted(false);
     }
     // Unclip & unpause the ALREADY MOUNTED Scene 2 — zero remount, zero flicker!
     if (scene2PortalLayerRef.current) {
@@ -381,6 +387,7 @@ export default function App() {
                     isPaused={isPaused}
                     onStartMusic={handleStartMusicFromBirth}
                     onStartThemeAfterBlast={handleStartThemeAfterBlast}
+                    onPauseThemeForDoor={handlePauseThemeForDoor}
                     onEnter={handleEnterUniverse}
                     onPortalMount={setPortalScene2Mounted}
                     scene2LayerRef={scene2PortalLayerRef}
