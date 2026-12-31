@@ -908,10 +908,7 @@ export default function Scene6JarOfNotes({
 
       {/* Clean Header — stars stay safely INSIDE the jar below, never overlapping title! */}
       <div className="relative z-10 text-center">
-        <p className="text-[11px] tracking-[0.22em] text-[#f5d8a8]/75 uppercase">
-          {progress} / {notes.length} notes
-        </p>
-        <h2 className="font-handwritten text-gradient-rose mt-1 text-3xl sm:text-4xl">
+        <h2 className="font-handwritten text-gradient-rose text-3xl sm:text-4xl">
           {CONTENT.scene6.heading}
         </h2>
         <p className="mt-1 text-sm text-[#f7dde7]/78">{CONTENT.scene6.subtitle}</p>
@@ -1336,10 +1333,7 @@ export default function Scene6JarOfNotes({
                 ) : (
                   <>
                     <Heart className="mb-3 h-5 w-5 fill-[#c95c7c] text-[#c95c7c]" />
-                    <p className="text-[11px] tracking-[0.2em] text-[#9c5a72] uppercase">
-                      Note #{currentNoteIndex + 1}
-                    </p>
-                    <p className="font-handwritten mt-4 text-[29px] leading-snug text-[#421b2f] sm:text-[31px]">
+                    <p className="font-handwritten mt-2 text-[29px] leading-snug text-[#421b2f] sm:text-[31px]">
                       {currentNoteText}
                     </p>
                   </>
