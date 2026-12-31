@@ -8,8 +8,8 @@ import { useTabVisible } from '../engine/useViewport.js';
 
 const DURATIONS = {
   lift: 900,
-  inflate: 2050, // 3 dreamy breaths + crisp pre-pop vibration tension
-  pop: 380,
+  inflate: 3650, // exact sync to /music/star_blast_sound.mp3 rise slice (0.65s -> 4.30s)
+  pop: 460, // ~83ms hush (p=0.18), then THA! blast slice (5.05s -> 7.00s)
   note: 950,
   goodbye: 1200,
   ending: 1600,
@@ -449,6 +449,7 @@ export default function Scene6JarOfNotes({
       } else if (nextPhase === 'inflate') {
         setupStarFlight(nextSeqPos);
         st.duration = reduced ? 320 : DURATIONS.inflate;
+        audioEngine.playStarBlastRise(st.duration / 1000);
       } else if (nextPhase === 'pop') {
         st.duration = reduced ? 180 : DURATIONS.pop;
       } else if (nextPhase === 'note') {
@@ -600,7 +601,8 @@ export default function Scene6JarOfNotes({
             st.popTriggered = true;
             const idx = orderRef.current[Math.min(st.seqPos, notes.length - 1)];
             const col = STAR_COLORS[idx % STAR_COLORS.length];
-            audioEngine.playSoftPop();
+            const playedBlast = audioEngine.playStarBlastPop();
+            if (!playedBlast) audioEngine.playSoftPop();
             spawnInsidePopBurst(st.starCenter.x, st.starCenter.y, col);
             if (starEl) starEl.style.opacity = '0';
             if (ringStressEl) ringStressEl.style.opacity = '0';
@@ -866,6 +868,7 @@ export default function Scene6JarOfNotes({
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
       // Only stop jar_breaks.wav early if user leaves before shatter finishes
+      audioEngine.stopStarBlastSound();
       if (stateRef.current.phase !== 'shatter') {
         audioEngine.stopJarBreakSound();
       }

@@ -30,15 +30,19 @@ class AudioEngine {
     this.afterFirstFailed = false;
     this.jarBreakEl = null;
     this.jarBreakFailed = false;
-    // Web Audio decoded buffers for zero-latency, AbortError-free WAV playback!
-    this.buffers = { hold: null, afterFirst: null, jarBreak: null };
-    this.bufferLoading = { hold: false, afterFirst: false, jarBreak: false };
+    this.starBlastEl = null;
+    this.starBlastFailed = false;
+    // Web Audio decoded buffers for zero-latency, AbortError-free WAV/MP3 SFX playback!
+    this.buffers = { hold: null, afterFirst: null, jarBreak: null, starBlast: null };
+    this.bufferLoading = { hold: false, afterFirst: false, jarBreak: false, starBlast: false };
     this.holdSource = null;
     this.holdStartCtxTime = 0;
     this.holdBufferDuration = 4.389;
     this.afterFirstSource = null;
     this.jarBreakSource = null;
     this.jarBreakStopTimer = null;
+    this.starBlastSource = null;
+    this.starBlastStopTimer = null;
     this.unlocked = false;
     this.themeAllowed = false; // strictly false during Scene 1 so theme.mp3 NEVER leaks before Scene 2
     this.pausedForDoor = false; // strictly blocks all background music during 3-knock doorway
@@ -133,12 +137,19 @@ class AudioEngine {
         this.jarBreakFailed = true;
       },
     });
+    this.starBlastEl = this._createAudioEl(CONTENT.media.starBlastSoundPath, {
+      loop: false,
+      onError: () => {
+        this.starBlastFailed = true;
+      },
+    });
 
     // Also prefetch raw ArrayBuffers so Web Audio decoding happens immediately on first touch
     this._rawBytes = {};
     this._fetchRawBuffer('hold', CONTENT.media.holdSoundPath);
     this._fetchRawBuffer('afterFirst', CONTENT.media.afterFirstSceneSoundPath);
     this._fetchRawBuffer('jarBreak', CONTENT.media.jarBreaksSoundPath);
+    this._fetchRawBuffer('starBlast', CONTENT.media.starBlastSoundPath);
   }
 
   _fetchRawBuffer(key, path) {
@@ -222,6 +233,7 @@ class AudioEngine {
       this._decodeKey('hold');
       this._decodeKey('afterFirst');
       this._decodeKey('jarBreak');
+      this._decodeKey('starBlast');
     }
 
     // Prime second_scene.mp3 once if still in Scene 1 pre-door phase
@@ -428,6 +440,7 @@ class AudioEngine {
     this.stopAfterFirstScene();
     this.stopSecondScene(0);
     this.stopJarBreakSound();
+    this.stopStarBlastSound();
     if (this.fadeRaf) {
       cancelAnimationFrame(this.fadeRaf);
       this.fadeRaf = null;
@@ -1026,6 +1039,7 @@ class AudioEngine {
       this._decodeKey('hold');
       this._decodeKey('afterFirst');
       this._decodeKey('jarBreak');
+      this._decodeKey('starBlast');
     }
 
     // Exclusively start holdEl muted so HTML5 playback is authorized after the 180ms hold-intent delay
@@ -1539,6 +1553,99 @@ class AudioEngine {
       try {
         this.jarBreakEl.pause();
         this.jarBreakEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Plays an exact slice of /music/star_blast_sound.mp3 (11.024s total):
+   * - Rise ("zooooooooo"): offset 0.65s, duration ~3.65s (ends at 4.30s)
+   * - Pop  ("THA!"):       offset 5.05s, duration ~1.95s (ends at 7.00s)
+   */
+  _playStarBlastSlice(offsetSec, durationSec, volume = 0.85, fadeOutSec = 0.18) {
+    if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted || this.muted) return false;
+    this.preload();
+    this.stopStarBlastSound();
+    const ctx = this.ensureContext();
+    const dur = Math.max(0.15, durationSec);
+
+    if (ctx && this.buffers.starBlast) {
+      try {
+        const buf = this.buffers.starBlast;
+        const safeOffset = Math.min(Math.max(0, offsetSec), Math.max(0, buf.duration - 0.1));
+        const safeDur = Math.min(dur, Math.max(0.1, buf.duration - safeOffset));
+        const fStart = Math.max(0, safeDur - fadeOutSec);
+        const now = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.setValueAtTime(volume, now + fStart);
+        gain.gain.linearRampToValueAtTime(0.0001, now + safeDur);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        this.starBlastSource = src;
+        src.onended = () => {
+          if (this.starBlastSource === src) this.starBlastSource = null;
+        };
+        src.start(now, safeOffset, safeDur);
+        return true;
+      } catch {
+        this.starBlastSource = null;
+      }
+    }
+
+    if (this.starBlastEl && !this.starBlastFailed) {
+      try {
+        this.starBlastEl.muted = false;
+        this.starBlastEl.currentTime = offsetSec;
+        this.starBlastEl.volume = Math.max(0, Math.min(1, volume));
+        const p = this.starBlastEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch((err) => {
+            if (err && err.name === 'AbortError') return;
+            this.starBlastFailed = true;
+          });
+        }
+        this.starBlastStopTimer = setTimeout(() => {
+          this.stopStarBlastSound();
+        }, Math.round(dur * 1000));
+        return true;
+      } catch {
+        // ignore
+      }
+    }
+    return false;
+  }
+
+  playStarBlastRise(durationSec = 3.65) {
+    return this._playStarBlastSlice(0.65, durationSec, 0.78, 0.16);
+  }
+
+  playStarBlastPop() {
+    return this._playStarBlastSlice(5.05, 1.95, 0.94, 0.25);
+  }
+
+  stopStarBlastSound() {
+    if (this.starBlastStopTimer) {
+      clearTimeout(this.starBlastStopTimer);
+      this.starBlastStopTimer = null;
+    }
+    if (this.starBlastSource) {
+      try {
+        this.starBlastSource.onended = null;
+        this.starBlastSource.stop();
+        this.starBlastSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.starBlastSource = null;
+    }
+    if (this.starBlastEl) {
+      try {
+        this.starBlastEl.pause();
       } catch {
         // ignore
       }
