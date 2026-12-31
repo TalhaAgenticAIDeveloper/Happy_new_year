@@ -38,6 +38,7 @@ class AudioEngine {
     this.holdBufferDuration = 4.389;
     this.afterFirstSource = null;
     this.jarBreakSource = null;
+    this.jarBreakStopTimer = null;
     this.unlocked = false;
     this.themeAllowed = false; // strictly false during Scene 1 so theme.mp3 NEVER leaks before Scene 2
     this.pausedForDoor = false; // strictly blocks all background music during 3-knock doorway
@@ -1461,27 +1462,35 @@ class AudioEngine {
   }
 
   /**
-   * Plays /music/jar_breaks.wav (4.719s) synced with the empty jar crack + shatter finale.
+   * Plays ONLY the first `maxSeconds` (default 1.0s) of /music/jar_breaks.wav
+   * with a tiny smooth fade-out so each jar crack & final shatter sounds crisp (no click/pop).
    */
-  playJarBreakSound() {
+  playJarBreakSound(maxSeconds = 1.0) {
     if (this.explicitlyMuted) return false;
     this.preload();
     this.stopJarBreakSound();
     const ctx = this.ensureContext();
+    const clipSec = Math.max(0.15, maxSeconds);
+    const fadeStart = Math.max(0, clipSec - 0.12);
 
     if (ctx && this.buffers.jarBreak) {
       try {
         const src = ctx.createBufferSource();
         src.buffer = this.buffers.jarBreak;
+        const duration = Math.min(clipSec, this.buffers.jarBreak.duration || clipSec);
+        const fStart = Math.min(fadeStart, Math.max(0, duration - 0.08));
+        const now = ctx.currentTime;
         const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.95, ctx.currentTime);
+        gain.gain.setValueAtTime(0.95, now);
+        gain.gain.setValueAtTime(0.95, now + fStart);
+        gain.gain.linearRampToValueAtTime(0.0001, now + duration);
         src.connect(gain);
         gain.connect(ctx.destination);
         this.jarBreakSource = src;
         src.onended = () => {
           if (this.jarBreakSource === src) this.jarBreakSource = null;
         };
-        src.start(0);
+        src.start(now, 0, duration);
         return true;
       } catch {
         this.jarBreakSource = null;
@@ -1500,6 +1509,9 @@ class AudioEngine {
             this.jarBreakFailed = true;
           });
         }
+        this.jarBreakStopTimer = setTimeout(() => {
+          this.stopJarBreakSound();
+        }, Math.round(clipSec * 1000));
         return true;
       } catch {
         // ignore
@@ -1509,6 +1521,10 @@ class AudioEngine {
   }
 
   stopJarBreakSound() {
+    if (this.jarBreakStopTimer) {
+      clearTimeout(this.jarBreakStopTimer);
+      this.jarBreakStopTimer = null;
+    }
     if (this.jarBreakSource) {
       try {
         this.jarBreakSource.onended = null;

@@ -477,13 +477,14 @@ export default function Scene6JarOfNotes({
         st.crackStage = 1;
         setCrackStage(1);
         audioEngine.setDucked(true); // gently lower theme.mp3 so jar_breaks.wav shines clearly!
-        st.usingJarWav = audioEngine.playJarBreakSound();
+        st.usingJarWav = audioEngine.playJarBreakSound(1.0);
         if (!st.usingJarWav) audioEngine.playGlassCrack();
       } else if (nextPhase === 'shatter') {
         st.duration = reduced ? 650 : DURATIONS.shatter;
         st.shatterTriggered = true;
         audioEngine.setDucked(false);
-        if (!st.usingJarWav) audioEngine.playGlassShatter();
+        const playedShatterWav = audioEngine.playJarBreakSound(1.0);
+        if (!playedShatterWav) audioEngine.playGlassShatter();
         spawnGlassShatter();
         if (shatterFlashRef.current) {
           shatterFlashRef.current.style.opacity = '0.95';
@@ -639,7 +640,8 @@ export default function Scene6JarOfNotes({
           if (nextCrack !== st.crackStage) {
             st.crackStage = nextCrack;
             setCrackStage(nextCrack);
-            if (!st.usingJarWav) audioEngine.playGlassCrack();
+            const playedCrackWav = audioEngine.playJarBreakSound(1.0);
+            if (!playedCrackWav) audioEngine.playGlassCrack();
           }
 
           if (!reduced && jarWrap) {
