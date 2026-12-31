@@ -32,6 +32,12 @@ class AudioEngine {
     this.jarBreakFailed = false;
     this.starBlastEl = null;
     this.starBlastFailed = false;
+    this.fireworkEl = null;
+    this.fireworkFailed = false;
+    this.fireworkActive = false;
+    this.fireworkUnlocked = false;
+    this.fireworkFadeRaf = null;
+    this.currentFireworkVolume = 0;
     // Web Audio decoded buffers for zero-latency, AbortError-free WAV/MP3 SFX playback!
     this.buffers = { hold: null, afterFirst: null, jarBreak: null, starBlast: null };
     this.bufferLoading = { hold: false, afterFirst: false, jarBreak: false, starBlast: false };
@@ -143,6 +149,21 @@ class AudioEngine {
         this.starBlastFailed = true;
       },
     });
+    const fwPath = CONTENT.media.fireworkSoundPath;
+    if (!fwPath) {
+      this.fireworkFailed = true;
+    } else {
+      const fwEl = this._createAudioEl(fwPath, {
+        loop: true,
+        onError: () => {
+          this.fireworkFailed = true;
+        },
+      });
+      if (fwEl) {
+        fwEl.volume = 0;
+        this.fireworkEl = fwEl;
+      }
+    }
 
     // Also prefetch raw ArrayBuffers so Web Audio decoding happens immediately on first touch
     this._rawBytes = {};
@@ -248,6 +269,12 @@ class AudioEngine {
     // Prime streaming theme.mp3 once on gesture for iPhone Safari (never plays during Scene 1!)
     if (this.musicEl && this.musicEl.paused && !this.musicFailed) {
       this._primeSilentEl(this.musicEl, () => this.enabled && this.themeAllowed && !this.pausedForDoor && !this.ended);
+    }
+
+    // Prime looping firework.mp3 once on gesture for iPhone Safari (only plays during Scene 8 Celebration!)
+    if (!this.fireworkUnlocked && this.fireworkEl && this.fireworkEl.paused && !this.fireworkFailed) {
+      this.fireworkUnlocked = true;
+      this._primeSilentEl(this.fireworkEl, () => this.fireworkActive);
     }
   }
 
@@ -441,6 +468,7 @@ class AudioEngine {
     this.stopSecondScene(0);
     this.stopJarBreakSound();
     this.stopStarBlastSound();
+    this.stopFireworkAmbience(0);
     if (this.fadeRaf) {
       cancelAnimationFrame(this.fadeRaf);
       this.fadeRaf = null;
@@ -497,12 +525,32 @@ class AudioEngine {
         }
         this._fadeSecondScene(CONTENT.media.secondSceneVolume ?? 0.58, 350);
       }
+      if (this.fireworkActive && this.fireworkEl && !this.fireworkFailed) {
+        try {
+          this.fireworkEl.muted = false;
+          this.fireworkEl.play()?.catch(() => {});
+        } catch {
+          // ignore
+        }
+        this._fadeFirework(CONTENT.media.fireworkVolume ?? 0.62, 350);
+      }
       this.playSoftChime();
     } else {
       this.muted = true;
       this.explicitlyMuted = true;
       this.stopHoldZoom(false);
       this._fadeTo(0, 350);
+      if (this.fireworkActive && this.fireworkEl) {
+        this._fadeFirework(0, 260, () => {
+          if (this.explicitlyMuted || this.muted) {
+            try {
+              this.fireworkEl?.pause();
+            } catch {
+              // ignore
+            }
+          }
+        });
+      }
       if (this.secondSceneActive && this.secondSceneEl) {
         this._fadeSecondScene(0, 260, () => {
           if (this.explicitlyMuted) {
@@ -537,6 +585,24 @@ class AudioEngine {
       } else {
         try {
           this.secondSceneEl.play()?.catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Handle firework.mp3 pause/resume during Scene 8 New Year Celebration
+    if (this.fireworkEl && this.fireworkActive && !this.fireworkFailed) {
+      if (isPaused || this.explicitlyMuted || this.muted) {
+        try {
+          this.fireworkEl.pause();
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          this.fireworkEl.muted = false;
+          this.fireworkEl.play()?.catch(() => {});
         } catch {
           // ignore
         }
@@ -1650,6 +1716,97 @@ class AudioEngine {
         // ignore
       }
     }
+  }
+
+  /**
+   * Plays looping /music/firework.mp3 alongside theme.mp3 during Scene 8 (New Year Celebration).
+   */
+  playFireworkAmbience() {
+    this.preload();
+    this.fireworkActive = true;
+    if (this.fireworkFailed || !this.fireworkEl) return;
+    if (this.explicitlyMuted || this.muted) return;
+    if (this.fireworkFadeRaf) {
+      cancelAnimationFrame(this.fireworkFadeRaf);
+      this.fireworkFadeRaf = null;
+    }
+    try {
+      this.fireworkEl.muted = false;
+      this.fireworkEl.currentTime = 0;
+      this.currentFireworkVolume = 0;
+      this.fireworkEl.volume = 0;
+      const p = this.fireworkEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          if (err && err.name === 'AbortError') return;
+        });
+      }
+      this._fadeFirework(CONTENT.media.fireworkVolume ?? 0.62, 650);
+    } catch {
+      // ignore
+    }
+  }
+
+  stopFireworkAmbience(durationMs = 450) {
+    this.fireworkActive = false;
+    if (this.fireworkFadeRaf) {
+      cancelAnimationFrame(this.fireworkFadeRaf);
+      this.fireworkFadeRaf = null;
+    }
+    const el = this.fireworkEl;
+    if (!el) return;
+    if (durationMs <= 0) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.volume = 0;
+        el.muted = false;
+      } catch {
+        // ignore
+      }
+      this.currentFireworkVolume = 0;
+      return;
+    }
+    this._fadeFirework(0, durationMs, () => {
+      if (!this.fireworkActive) {
+        try {
+          el.pause();
+          el.currentTime = 0;
+          el.volume = 0;
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
+
+  _fadeFirework(target, durationMs = 500, onDone) {
+    const el = this.fireworkEl;
+    if (!el || this.fireworkFailed) {
+      onDone?.();
+      return;
+    }
+    if (this.fireworkFadeRaf) cancelAnimationFrame(this.fireworkFadeRaf);
+    const startVol = this.currentFireworkVolume;
+    const startTime = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const vol = Math.max(0, Math.min(1, startVol + (target - startVol) * eased));
+      this.currentFireworkVolume = vol;
+      try {
+        el.volume = vol;
+      } catch {
+        // ignore
+      }
+      if (t < 1) {
+        this.fireworkFadeRaf = requestAnimationFrame(step);
+      } else {
+        this.fireworkFadeRaf = null;
+        onDone?.();
+      }
+    };
+    this.fireworkFadeRaf = requestAnimationFrame(step);
   }
 
   playLanternRelease() {

@@ -36,9 +36,11 @@ export const CONTENT = {
     afterFirstSceneSoundPath: '/music/after_first_scene.wav',
     jarBreaksSoundPath: '/music/jar_breaks.wav',
     starBlastSoundPath: '/music/star_blast_sound.mp3',
+    fireworkSoundPath: '/music/firework.mp3',
     backgroundPhoto: '/photos/bg-holding-hands.jpg',
     musicVolume: 0.42,
     secondSceneVolume: 0.58,
+    fireworkVolume: 0.62,
     letterMusicVolume: 0.19,
   },
 

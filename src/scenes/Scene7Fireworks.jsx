@@ -129,6 +129,7 @@ export default function Scene7Fireworks({ isPaused, onComplete, onMarkReady }) {
   useEffect(() => {
     celebratingRef.current = true;
     onMarkReady?.();
+    audioEngine.playFireworkAmbience();
     spawnConfettiWave();
     createBurst(window.innerWidth * 0.5, window.innerHeight * 0.27, true);
     const t1 = setTimeout(() => launchRocket(window.innerWidth * 0.24, window.innerHeight * 0.25, false), 220);
@@ -138,6 +139,7 @@ export default function Scene7Fireworks({ isPaused, onComplete, onMarkReady }) {
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
+      audioEngine.stopFireworkAmbience(550);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
