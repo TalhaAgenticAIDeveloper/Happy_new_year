@@ -307,15 +307,6 @@ export default function Scene4Promises({
       onClick={handleNextPromise}
       className="relative flex h-full w-full flex-col items-center justify-between overflow-hidden px-5 pt-20 pb-24"
     >
-      {/* Moonlit garden sky glow + glowing moon */}
-      <div
-        className="animate-float-slow pointer-events-none absolute top-[11%] right-[13%] h-14 w-14 rounded-full sm:h-16 sm:w-16"
-        style={{
-          background: 'radial-gradient(circle at 35% 35%, #fff9eb 0%, #f5dfb8 62%, rgba(245,216,168,0.18) 100%)',
-          boxShadow: '0 0 42px rgba(245, 224, 180, 0.52), 0 0 90px rgba(247, 168, 196, 0.2)',
-        }}
-      />
-
       {/* Ambient floating petals */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         {petals.map((p) => (
