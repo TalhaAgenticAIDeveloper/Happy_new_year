@@ -170,6 +170,8 @@ export default function Scene1Universe({
       onStartThemeAfterBlast?.();
     };
     audioEngine.playAfterFirstScene(startThemeOnce);
+    // Unlock streaming theme.mp3 quietly after hold ends (safe for iOS Safari without fighting holdEl)
+    onStartMusic?.();
 
     birthTimeRef.current = performance.now();
     setStage('birth');
@@ -202,9 +204,9 @@ export default function Scene1Universe({
     if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
     setMissedTapCue(0);
-    onStartMusic?.(); // Unlocks Web Audio + decodes WAVs cleanly on the first touch
     holdingRef.current = true;
     setIsHolding(true);
+    // Start press_and_hold.wav FIRST directly inside the user gesture (zero competing unlock calls!)
     audioEngine.startHoldZoom(() => {
       if (holdingRef.current && stageRef.current === 'dark') {
         triggerBirthSequence();

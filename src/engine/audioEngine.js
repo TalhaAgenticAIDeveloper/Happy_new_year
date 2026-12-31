@@ -789,29 +789,26 @@ class AudioEngine {
   }
 
   /**
-   * Plays /music/press_and_hold.wav using Web Audio AudioBuffer (zero latency, zero AbortError!).
-   * Falls back cleanly to HTML5 <audio> if buffer isn't decoded yet.
+   * Starts /music/press_and_hold.wav cleanly & reliably inside the touch/pointer gesture.
+   * Uses the universal 16-bit PCM WAV <audio> element directly (no competing unlock calls,
+   * no AbortError lockout, instant start), and prefers a decoded AudioBuffer only when ready.
    */
   startHoldZoom(onEnded) {
     if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
     this.preload();
-    const ctx = this.ensureContext();
     this._stopHoldNodesOnly();
 
-    // Prime theme.mp3 silently while decoding WAV buffers
-    this.unlock();
-
-    // 1. PREFERRED: zero-latency decoded Web Audio buffer
-    if (ctx && this.buffers.hold) {
+    // 1. If Web Audio context is ALREADY running and buffer already decoded, instant zero-latency start
+    if (this.ctx && this.ctx.state === 'running' && this.buffers.hold) {
       try {
-        const src = ctx.createBufferSource();
+        const src = this.ctx.createBufferSource();
         src.buffer = this.buffers.hold;
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.95, ctx.currentTime);
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(1.0, this.ctx.currentTime);
         src.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.ctx.destination);
         this.holdSource = src;
-        this.holdStartCtxTime = ctx.currentTime;
+        this.holdStartCtxTime = this.ctx.currentTime;
         this.holdBufferDuration = this.buffers.hold.duration || 4.389;
         src.onended = () => {
           if (this.holdSource === src) {
@@ -826,21 +823,30 @@ class AudioEngine {
       }
     }
 
-    // 2. FALLBACK: HTML5 <audio> (NEVER permanently kill on AbortError!)
+    // 2. Direct HTML5 <audio> playback of 16-bit PCM press_and_hold.wav (works everywhere on first tap!)
     if (this.holdEl && !this.holdFailed) {
       try {
         this.holdEl.muted = false;
+        this.holdEl.volume = 1.0;
         this.holdEl.onended = () => {
           onEnded?.();
         };
-        this.holdEl.currentTime = 0;
-        this.holdEl.volume = 0.95;
+        if (this.holdEl.currentTime > 0.02) {
+          this.holdEl.currentTime = 0;
+        }
         const p = this.holdEl.play();
         if (p && typeof p.catch === 'function') {
           p.catch((err) => {
-            if (err && err.name === 'AbortError') return; // normal on quick tap release!
+            if (err && err.name === 'AbortError') return;
             this._startSynthHoldZoom();
           });
+        }
+        // Kick off background decode for ultra-snappy future holds (never pauses holdEl!)
+        const ctx = this.ensureContext();
+        if (ctx) {
+          this._decodeKey('hold');
+          this._decodeKey('afterFirst');
+          this._decodeKey('jarBreak');
         }
         return;
       } catch {
@@ -852,10 +858,11 @@ class AudioEngine {
   }
 
   getHoldProgress(fallbackPct) {
-    if (this.holdSource && this.ctx && this.holdBufferDuration > 0) {
-      return Math.min(1, Math.max(0, (this.ctx.currentTime - this.holdStartCtxTime) / this.holdBufferDuration));
+    if (this.holdSource && this.ctx && this.ctx.state === 'running' && this.holdBufferDuration > 0) {
+      const elapsed = this.ctx.currentTime - this.holdStartCtxTime;
+      if (elapsed > 0) return Math.min(1, elapsed / this.holdBufferDuration);
     }
-    if (this.holdEl && !this.holdFailed && !this.holdEl.paused && this.holdEl.readyState >= 2 && this.holdEl.duration > 0) {
+    if (this.holdEl && !this.holdFailed && !this.holdEl.paused && this.holdEl.currentTime > 0 && this.holdEl.duration > 0) {
       return Math.min(1, this.holdEl.currentTime / this.holdEl.duration);
     }
     return fallbackPct;
