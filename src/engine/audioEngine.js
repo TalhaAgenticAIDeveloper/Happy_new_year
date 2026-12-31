@@ -38,6 +38,12 @@ class AudioEngine {
     this.fireworkUnlocked = false;
     this.fireworkFadeRaf = null;
     this.currentFireworkVolume = 0;
+    this.writingEl = null;
+    this.writingFailed = false;
+    this.writingActive = false;
+    this.writingUnlocked = false;
+    this.writingFadeRaf = null;
+    this.currentWritingVolume = 0;
     // Web Audio decoded buffers for zero-latency, AbortError-free WAV/MP3 SFX playback!
     this.buffers = { hold: null, afterFirst: null, jarBreak: null, starBlast: null };
     this.bufferLoading = { hold: false, afterFirst: false, jarBreak: false, starBlast: false };
@@ -164,6 +170,21 @@ class AudioEngine {
         this.fireworkEl = fwEl;
       }
     }
+    const wrPath = CONTENT.media.writingSoundPath;
+    if (!wrPath) {
+      this.writingFailed = true;
+    } else {
+      const wrEl = this._createAudioEl(wrPath, {
+        loop: true,
+        onError: () => {
+          this.writingFailed = true;
+        },
+      });
+      if (wrEl) {
+        wrEl.volume = 0;
+        this.writingEl = wrEl;
+      }
+    }
 
     // Also prefetch raw ArrayBuffers so Web Audio decoding happens immediately on first touch
     this._rawBytes = {};
@@ -275,6 +296,12 @@ class AudioEngine {
     if (!this.fireworkUnlocked && this.fireworkEl && this.fireworkEl.paused && !this.fireworkFailed) {
       this.fireworkUnlocked = true;
       this._primeSilentEl(this.fireworkEl, () => this.fireworkActive);
+    }
+
+    // Prime looping writing_sound.mp3 once on gesture for iPhone Safari (plays during Scene 3 & Scene 9 writing!)
+    if (!this.writingUnlocked && this.writingEl && this.writingEl.paused && !this.writingFailed) {
+      this.writingUnlocked = true;
+      this._primeSilentEl(this.writingEl, () => this.writingActive);
     }
   }
 
@@ -469,6 +496,7 @@ class AudioEngine {
     this.stopJarBreakSound();
     this.stopStarBlastSound();
     this.stopFireworkAmbience(0);
+    this.stopWritingSound(0);
     if (this.fadeRaf) {
       cancelAnimationFrame(this.fadeRaf);
       this.fadeRaf = null;
@@ -534,6 +562,15 @@ class AudioEngine {
         }
         this._fadeFirework(CONTENT.media.fireworkVolume ?? 0.62, 350);
       }
+      if (this.writingActive && this.writingEl && !this.writingFailed) {
+        try {
+          this.writingEl.muted = false;
+          this.writingEl.play()?.catch(() => {});
+        } catch {
+          // ignore
+        }
+        this._fadeWriting(CONTENT.media.writingVolume ?? 0.52, 300);
+      }
       this.playSoftChime();
     } else {
       this.muted = true;
@@ -545,6 +582,17 @@ class AudioEngine {
           if (this.explicitlyMuted || this.muted) {
             try {
               this.fireworkEl?.pause();
+            } catch {
+              // ignore
+            }
+          }
+        });
+      }
+      if (this.writingActive && this.writingEl) {
+        this._fadeWriting(0, 220, () => {
+          if (this.explicitlyMuted || this.muted) {
+            try {
+              this.writingEl?.pause();
             } catch {
               // ignore
             }
@@ -603,6 +651,24 @@ class AudioEngine {
         try {
           this.fireworkEl.muted = false;
           this.fireworkEl.play()?.catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // Handle writing_sound.mp3 pause/resume during Scene 3 & Scene 9 writing
+    if (this.writingEl && this.writingActive && !this.writingFailed) {
+      if (isPaused || this.explicitlyMuted || this.muted) {
+        try {
+          this.writingEl.pause();
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          this.writingEl.muted = false;
+          this.writingEl.play()?.catch(() => {});
         } catch {
           // ignore
         }
@@ -1807,6 +1873,98 @@ class AudioEngine {
       }
     };
     this.fireworkFadeRaf = requestAnimationFrame(step);
+  }
+
+  /**
+   * Plays looping /music/writing_sound.mp3 alongside theme.mp3 while a letter is being written
+   * (Scene 3 & Scene 9). Stops smoothly as soon as writing finishes or the scene unmounts.
+   */
+  playWritingSound() {
+    this.preload();
+    this.writingActive = true;
+    if (this.writingFailed || !this.writingEl) return;
+    if (this.explicitlyMuted || this.muted) return;
+    if (this.writingFadeRaf) {
+      cancelAnimationFrame(this.writingFadeRaf);
+      this.writingFadeRaf = null;
+    }
+    try {
+      this.writingEl.muted = false;
+      this.writingEl.currentTime = 0;
+      this.currentWritingVolume = 0;
+      this.writingEl.volume = 0;
+      const p = this.writingEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          if (err && err.name === 'AbortError') return;
+        });
+      }
+      this._fadeWriting(CONTENT.media.writingVolume ?? 0.52, 420);
+    } catch {
+      // ignore
+    }
+  }
+
+  stopWritingSound(durationMs = 380) {
+    this.writingActive = false;
+    if (this.writingFadeRaf) {
+      cancelAnimationFrame(this.writingFadeRaf);
+      this.writingFadeRaf = null;
+    }
+    const el = this.writingEl;
+    if (!el) return;
+    if (durationMs <= 0) {
+      try {
+        el.pause();
+        el.currentTime = 0;
+        el.volume = 0;
+        el.muted = false;
+      } catch {
+        // ignore
+      }
+      this.currentWritingVolume = 0;
+      return;
+    }
+    this._fadeWriting(0, durationMs, () => {
+      if (!this.writingActive) {
+        try {
+          el.pause();
+          el.currentTime = 0;
+          el.volume = 0;
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
+
+  _fadeWriting(target, durationMs = 360, onDone) {
+    const el = this.writingEl;
+    if (!el || this.writingFailed) {
+      onDone?.();
+      return;
+    }
+    if (this.writingFadeRaf) cancelAnimationFrame(this.writingFadeRaf);
+    const startVol = this.currentWritingVolume;
+    const startTime = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const vol = Math.max(0, Math.min(1, startVol + (target - startVol) * eased));
+      this.currentWritingVolume = vol;
+      try {
+        el.volume = vol;
+      } catch {
+        // ignore
+      }
+      if (t < 1) {
+        this.writingFadeRaf = requestAnimationFrame(step);
+      } else {
+        this.writingFadeRaf = null;
+        onDone?.();
+      }
+    };
+    this.writingFadeRaf = requestAnimationFrame(step);
   }
 
   playLanternRelease() {

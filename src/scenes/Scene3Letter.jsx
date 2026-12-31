@@ -303,6 +303,17 @@ export default function Scene3Letter({ isPaused, onComplete, onMarkReady }) {
     ];
   };
 
+  // Play writing_sound.mp3 alongside theme.mp3 ONLY while the pen is actively writing the letter
+  useEffect(() => {
+    if (stage === 'reading' && !typingDone) {
+      audioEngine.playWritingSound();
+      return () => {
+        audioEngine.stopWritingSound(420);
+      };
+    }
+    audioEngine.stopWritingSound(420);
+  }, [stage, typingDone]);
+
   // After typing finishes, show the Continue button and gently enable auto-advance
   useEffect(() => {
     if (!typingDone) return;

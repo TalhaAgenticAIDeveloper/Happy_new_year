@@ -11,8 +11,19 @@ export default function Scene8FinalLetter({
   onOpenPicker,
 }) {
   const [typingDone, setTypingDone] = useState(false);
-  const [completeSignal, setCompleteSignal] = useState(0);
   const scrollRef = useRef(null);
+
+  // Play writing_sound.mp3 alongside theme.mp3 ONLY while the final letter is writing
+  useEffect(() => {
+    if (typingDone) {
+      audioEngine.stopWritingSound(420);
+      return;
+    }
+    audioEngine.playWritingSound();
+    return () => {
+      audioEngine.stopWritingSound(420);
+    };
+  }, [typingDone]);
 
   // Gently fade out and stop theme.mp3 once the entire experience finishes!
   useEffect(() => {
@@ -42,13 +53,6 @@ export default function Scene8FinalLetter({
     if (!el) return;
     if (el.scrollHeight > el.clientHeight) {
       el.scrollTop = el.scrollHeight;
-    }
-  };
-
-  const handleCompleteTyping = () => {
-    if (!typingDone) {
-      audioEngine.playTap();
-      setCompleteSignal((s) => s + 1);
     }
   };
 
@@ -109,13 +113,12 @@ export default function Scene8FinalLetter({
         ref={scrollRef}
         className="soft-scroll relative z-10 flex max-h-[78dvh] w-full max-w-[440px] flex-col items-center gap-5 px-1 pb-4"
       >
-        {/* Final handwritten letter */}
+        {/* Final handwritten letter — zero touch-to-skip interference while writing */}
         <motion.div
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.9 }}
-          onClick={handleCompleteTyping}
-          className="glass-panel w-full cursor-pointer rounded-3xl px-6 py-7 sm:px-8"
+          className="glass-panel w-full rounded-3xl px-6 py-7 sm:px-8"
         >
           <div className="mb-3 flex items-center justify-center opacity-75">
             <span className="h-px w-8 bg-[#f5d8a8]/60" />
@@ -129,17 +132,10 @@ export default function Scene8FinalLetter({
               speedMs={38}
               active={true}
               paused={isPaused}
-              completeSignal={completeSignal}
               onProgress={handleTypingProgress}
               onComplete={() => setTypingDone(true)}
             />
           </p>
-
-          {!typingDone && (
-            <p className="mt-3 text-center text-[11px] tracking-[0.14em] text-[#f5d8a8]/65 uppercase">
-              {CONTENT.scene8.tapHint}
-            </p>
-          )}
 
           {typingDone && (
             <motion.div
