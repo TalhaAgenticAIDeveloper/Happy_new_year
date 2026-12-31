@@ -1034,18 +1034,55 @@ export default function Scene1Universe({
                 </motion.div>
               )}
 
-              <motion.h1
-                initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)', opacity: 1 }}
-                animate={reduced ? { opacity: 1 } : { clipPath: 'inset(0 0% 0 0)', opacity: 1 }}
-                transition={{ duration: reduced ? 0.8 : 2.1, ease: [0.42, 0, 0.22, 1] }}
-                className="font-handwritten text-gradient-rose text-glow-gold px-4 py-1 text-[76px] leading-[1.15] font-bold tracking-wide sm:text-[94px]"
-                style={{
-                  filter:
-                    'drop-shadow(0 0 14px rgba(247, 168, 196, 0.62)) drop-shadow(0 0 32px rgba(245, 216, 168, 0.34))',
-                }}
-              >
-                {CONTENT.herNickname}
-              </motion.h1>
+              <div className="flex items-center justify-center gap-2 sm:gap-3">
+                <motion.h1
+                  initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)', opacity: 1 }}
+                  animate={reduced ? { opacity: 1 } : { clipPath: 'inset(0 0% 0 0)', opacity: 1 }}
+                  transition={{ duration: reduced ? 0.8 : 2.1, ease: [0.42, 0, 0.22, 1] }}
+                  className="font-handwritten text-gradient-rose text-glow-gold px-2 py-1 text-[76px] leading-[1.15] font-bold tracking-wide sm:text-[94px]"
+                  style={{
+                    filter:
+                      'drop-shadow(0 0 14px rgba(247, 168, 196, 0.62)) drop-shadow(0 0 32px rgba(245, 216, 168, 0.34))',
+                  }}
+                >
+                  {CONTENT.herNickname}
+                </motion.h1>
+
+                <motion.svg
+                  viewBox="0 0 36 34"
+                  aria-hidden="true"
+                  initial={{ opacity: 0, scale: 0.4 }}
+                  animate={{ opacity: 1, scale: [1, 1.14, 1, 1.08, 1] }}
+                  transition={{
+                    opacity: { duration: 0.7, delay: reduced ? 0.3 : 1.75 },
+                    scale: {
+                      duration: 1.9,
+                      delay: reduced ? 0.3 : 1.75,
+                      repeat: Infinity,
+                      ease: 'easeInOut',
+                    },
+                  }}
+                  className="-mt-1 h-10 w-10 shrink-0 sm:h-12 sm:w-12"
+                  style={{
+                    filter:
+                      'drop-shadow(0 0 14px rgba(255, 118, 168, 0.8)) drop-shadow(0 0 26px rgba(247, 168, 196, 0.48))',
+                  }}
+                >
+                  <defs>
+                    <linearGradient id="nameHeartGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#ffd1e3" />
+                      <stop offset="45%" stopColor="#ff7aa8" />
+                      <stop offset="100%" stopColor="#e84b82" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    fill="url(#nameHeartGrad)"
+                    stroke="#fff0f5"
+                    strokeWidth="0.9"
+                    d="M18 31 C18 31 3 21.5 3 11.4 C3 6 7.4 2 12.2 2 C15.1 2 17 3.6 18 5.4 C19 3.6 20.9 2 23.8 2 C28.6 2 33 6 33 11.4 C33 21.5 18 31 18 31 Z"
+                  />
+                </motion.svg>
+              </div>
 
               <svg viewBox="0 0 280 24" className="-mt-2 h-6 w-56 overflow-visible sm:w-64">
                 <defs>
