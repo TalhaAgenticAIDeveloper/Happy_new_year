@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Heart, RotateCcw, Grid2x2 } from 'lucide-react';
 import { CONTENT } from '../content.js';
 import { audioEngine } from '../engine/audioEngine.js';
-import TypingText from '../components/TypingText.jsx';
+import { PenLetterWriter } from './Scene3Letter.jsx';
 
 export default function Scene8FinalLetter({
   isPaused,
@@ -126,12 +126,13 @@ export default function Scene8FinalLetter({
             <span className="h-px w-8 bg-[#f5d8a8]/60" />
           </div>
 
-          <p className="font-handwritten text-[24px] leading-[1.68] text-[#fff3ee] sm:text-[26px]">
-            <TypingText
+          <p className="font-handwritten pr-3 pb-2 text-[24px] leading-[1.68] text-[#fff3ee] sm:text-[26px]">
+            <PenLetterWriter
               text={CONTENT.scene8.letter}
               speedMs={38}
               active={true}
               paused={isPaused}
+              onDark={true}
               onProgress={handleTypingProgress}
               onComplete={() => setTypingDone(true)}
             />

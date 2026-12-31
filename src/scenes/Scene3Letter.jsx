@@ -9,7 +9,7 @@ import { audioEngine } from '../engine/audioEngine.js';
  * Elegant fountain pen SVG (NO hand — pure luxury stationery pen).
  * Nib tip is precisely at (5, 51) so it rides directly on the active letter being written.
  */
-function FountainPen({ visible }) {
+function FountainPen({ visible, onDark = false }) {
   return (
     <AnimatePresence>
       {visible && (
@@ -36,7 +36,9 @@ function FountainPen({ visible }) {
             width: '44px',
             height: '44px',
             transformOrigin: '5px 39px',
-            filter: 'drop-shadow(2px 4px 6px rgba(48, 16, 34, 0.28))',
+            filter: onDark
+              ? 'drop-shadow(0 0 10px rgba(255, 220, 168, 0.6)) drop-shadow(0 2px 6px rgba(10, 2, 20, 0.65))'
+              : 'drop-shadow(2px 4px 6px rgba(48, 16, 34, 0.28))',
           }}
         >
           {/* Tiny warm ink-tip sparkle gliding on the paper */}
@@ -49,60 +51,60 @@ function FountainPen({ visible }) {
           />
           <svg viewBox="0 0 56 56" className="h-full w-full overflow-visible">
             <defs>
-              <linearGradient id="penBarrel" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#6f2847" />
-                <stop offset="45%" stopColor="#42152c" />
-                <stop offset="100%" stopColor="#260a1b" />
+              <linearGradient id={onDark ? 'penBarrelLight' : 'penBarrel'} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor={onDark ? '#f8c6d8' : '#6f2847'} />
+                <stop offset="45%" stopColor={onDark ? '#d984a7' : '#42152c'} />
+                <stop offset="100%" stopColor={onDark ? '#9a4f78' : '#260a1b'} />
               </linearGradient>
-              <linearGradient id="penGold" x1="0%" y1="0%" x2="100%" y2="100%">
+              <linearGradient id={onDark ? 'penGoldLight' : 'penGold'} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="#fff2cf" />
                 <stop offset="50%" stopColor="#dfb168" />
                 <stop offset="100%" stopColor="#9e6d36" />
               </linearGradient>
-              <linearGradient id="penNib" x1="0%" y1="100%" x2="100%" y2="0%">
+              <linearGradient id={onDark ? 'penNibLight' : 'penNib'} x1="0%" y1="100%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#ffe7b5" />
                 <stop offset="55%" stopColor="#d9aa65" />
                 <stop offset="100%" stopColor="#a37039" />
               </linearGradient>
             </defs>
 
-            {/* Tapered burgundy lacquer barrel */}
+            {/* Tapered lacquer barrel */}
             <path
               d="M47 4 C51 4 53 7 52 10 L23 39 L17 33 L46 4 Z"
-              fill="url(#penBarrel)"
-              stroke="#8c3b5e"
+              fill={onDark ? 'url(#penBarrelLight)' : 'url(#penBarrel)'}
+              stroke={onDark ? '#ffe8cf' : '#8c3b5e'}
               strokeWidth="0.6"
             />
             {/* Soft glossy barrel highlight */}
             <path
               d="M45 7 L21 31"
-              stroke="rgba(255, 232, 238, 0.42)"
+              stroke={onDark ? 'rgba(255, 250, 240, 0.72)' : 'rgba(255, 232, 238, 0.42)'}
               strokeWidth="1.6"
               strokeLinecap="round"
             />
             {/* Champagne-gold cap ring */}
             <path
               d="M36.5 13.5 L42.5 19.5"
-              stroke="url(#penGold)"
+              stroke={onDark ? 'url(#penGoldLight)' : 'url(#penGold)'}
               strokeWidth="2.8"
               strokeLinecap="round"
             />
             {/* Gold pocket clip */}
             <path
               d="M48 6 L37 17"
-              stroke="url(#penGold)"
+              stroke={onDark ? 'url(#penGoldLight)' : 'url(#penGold)'}
               strokeWidth="1.4"
               strokeLinecap="round"
             />
             {/* Gold grip collar */}
             <path
               d="M17 33 L23 39 L19.5 42.5 L13.5 36.5 Z"
-              fill="url(#penGold)"
+              fill={onDark ? 'url(#penGoldLight)' : 'url(#penGold)'}
             />
             {/* Pointed gold fountain nib */}
             <path
               d="M13.5 36.5 L19.5 42.5 L13 48.2 L5.5 50.5 L7.8 43 Z"
-              fill="url(#penNib)"
+              fill={onDark ? 'url(#penNibLight)' : 'url(#penNib)'}
               stroke="#7e5326"
               strokeWidth="0.6"
             />
@@ -120,7 +122,7 @@ function FountainPen({ visible }) {
  * Unstoppable handwritten pen-writer (zero tap-to-skip, zero freeze on mobile touches).
  * Always writes smoothly to completion, then fades out the fountain pen.
  */
-function PenLetterWriter({ text, speedMs = 38, active = false, paused = false, onProgress, onComplete }) {
+export function PenLetterWriter({ text, speedMs = 38, active = false, paused = false, onDark = false, onProgress, onComplete }) {
   const [count, setCount] = useState(0);
   const doneRef = useRef(false);
   const onProgressRef = useRef(onProgress);
@@ -162,7 +164,7 @@ function PenLetterWriter({ text, speedMs = 38, active = false, paused = false, o
     <span className="whitespace-pre-wrap">
       {displayed}
       <span className="relative inline-block h-[1em] w-0 align-baseline">
-        <FountainPen visible={isWriting} />
+        <FountainPen visible={isWriting} onDark={onDark} />
       </span>
     </span>
   );
