@@ -41,6 +41,7 @@ function shouldShowLockScreen() {
 
 export default function App() {
   const [loading, setLoading] = useState(true);
+  const [loadReady, setLoadReady] = useState(false);
   const [loadProgress, setLoadProgress] = useState(12);
   const [isLocked, setIsLocked] = useState(() => shouldShowLockScreen());
 
@@ -74,7 +75,8 @@ export default function App() {
     const finishLoad = () => {
       if (!active) return;
       setLoadProgress(100);
-      setTimeout(() => active && setLoading(false), 450);
+      // Reveal aesthetic "Yes, take me inside ✨" invitation so her first real tap unlocks all audio & haptics!
+      setTimeout(() => active && setLoadReady(true), 350);
     };
 
     const fontsPromise =
@@ -184,6 +186,17 @@ export default function App() {
 
     return () => clearInterval(id);
   }, [loading, isLocked, isPaused, sceneIndex, currentDurationSec, sceneReadyToAdvance]);
+
+  const handleEnterFromLoader = useCallback(() => {
+    // Synchronously unlock Web Audio, decode WAV buffers, prime streaming MP3s & enable vibration!
+    audioEngine.unlock();
+    try {
+      navigator.vibrate?.(18);
+    } catch {
+      // ignore
+    }
+    setLoading(false);
+  }, []);
 
   const handleMarkReady = useCallback(() => {
     setSceneReadyToAdvance(true);
@@ -314,8 +327,16 @@ export default function App() {
       {/* Continuous living ambient sky backdrop morphing across scenes */}
       <AmbientBackdrop sceneIndex={sceneIndex} />
 
-      {/* Preloader */}
-      <AnimatePresence>{loading && <LoadingScreen progress={loadProgress} />}</AnimatePresence>
+      {/* Preloader + poetic first-tap invitation (unlocks audio & haptics cleanly before Scene 1!) */}
+      <AnimatePresence>
+        {loading && (
+          <LoadingScreen
+            progress={loadProgress}
+            ready={loadReady}
+            onEnter={handleEnterFromLoader}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Optional New Year 2027 countdown lock screen */}
       {!loading && isLocked && <CountdownLock onUnlock={() => setIsLocked(false)} />}

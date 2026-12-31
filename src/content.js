@@ -111,6 +111,9 @@ export const CONTENT = {
   // === LOADING SCREEN COPY ===
   loading: {
     caption: 'Gathering stardust just for you...',
+    readyTitle: 'Maine tumhare liye ek chhota sa universe banaya hai...',
+    readySubtitle: "Are you ready to see what's inside, meri jaan?",
+    readyButton: 'Yes, take me inside ✨',
   },
 
   // === SCENE 1: THE MAGICAL UNIVERSE ===
