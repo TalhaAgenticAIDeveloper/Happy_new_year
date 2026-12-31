@@ -243,7 +243,7 @@ Aur aaj main chahta hoon ke naye saal ki shuruaat tumhare chehre par ek pyari si
   scene7: {
     countdownStart: 3,
     yearLabel: '2027',
-    heading: 'HAPPY NEW YEAR, MY FUTURE WIFE ❤️',
+    heading: 'HAPPY NEW YEAR, MY FUTURE WIFE HAFSA ❤️',
     subheading: 'Another year, another 365 opportunities to love you even more.',
     hint: 'Tap anywhere in the sky to launch fireworks ✨',
     continueLabel: 'One last letter for you',

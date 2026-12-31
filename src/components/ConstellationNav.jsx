@@ -136,7 +136,7 @@ export default function ConstellationNav({
               initial={{ opacity: 0, scale: 0.85 }}
               animate={{ opacity: 1, scale: 1 }}
               className="glass-pill flex min-h-[44px] items-center gap-1.5 rounded-full px-3 text-xs tracking-wider text-[#f5d8a8]"
-              title="Golden stars found"
+              // title="Golden stars found"
             >
               <Sparkles className="h-3.5 w-3.5 text-[#fde6a6]" />
               <span className="tabular-nums">
