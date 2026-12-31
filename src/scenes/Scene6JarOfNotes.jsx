@@ -1144,28 +1144,22 @@ export default function Scene6JarOfNotes({
           </div>
         </div>
 
-        {/* Secret golden star unlock badge (untouched!) */}
-        {CONTENT.features.enableHiddenStars && (
+        {/* Secret golden star unlock badge (hint line hidden per request) */}
+        {CONTENT.features.enableHiddenStars && secretUnlocked && (
           <div className="mt-3">
-            {secretUnlocked ? (
-              <motion.button
-                type="button"
-                initial={{ opacity: 0, scale: 0.88 }}
-                animate={{ opacity: 1, scale: 1 }}
-                onClick={() => {
-                  audioEngine.playStarFound();
-                  setSecretOpen(true);
-                }}
-                className="glow-btn flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm text-[#fff6dc]"
-              >
-                <Sparkles className="h-4 w-4 text-[#ffd86b]" />
-                <span>{CONTENT.scene6.secretUnlockedLabel}</span>
-              </motion.button>
-            ) : (
-              <p className="text-[11px] tracking-[0.16em] text-[#f5d8a8]/60">
-                ✦ {collectedStars.length}/{TOTAL_HIDDEN_STARS} {CONTENT.scene6.secretStarHint}
-              </p>
-            )}
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, scale: 0.88 }}
+              animate={{ opacity: 1, scale: 1 }}
+              onClick={() => {
+                audioEngine.playStarFound();
+                setSecretOpen(true);
+              }}
+              className="glow-btn flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm text-[#fff6dc]"
+            >
+              <Sparkles className="h-4 w-4 text-[#ffd86b]" />
+              <span>{CONTENT.scene6.secretUnlockedLabel}</span>
+            </motion.button>
           </div>
         )}
       </div>
