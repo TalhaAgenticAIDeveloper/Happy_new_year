@@ -214,13 +214,14 @@ export default function App() {
   }, [soundChoice]);
 
   const handlePauseThemeForDoor = useCallback(() => {
-    // Pause theme.mp3 quietly right when the 3-knock doorway appears so knocks ring clearly!
-    audioEngine.setPaused(true);
+    // Strictly pause theme.mp3 during 3-knock doorway (even across tab switches!)
+    audioEngine.setPausedForDoor(true);
   }, []);
 
   const handleEnterUniverse = useCallback(() => {
     // Resume theme.mp3 seamlessly as we pass through the open doorway into Scene 2!
     audioEngine.stopAfterFirstScene();
+    audioEngine.setPausedForDoor(false);
     if (soundChoice !== 'off') {
       if (!audioEngine.enabled) {
         audioEngine.enableWithMusic({ restart: true });

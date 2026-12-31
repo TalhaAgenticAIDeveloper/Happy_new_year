@@ -150,10 +150,9 @@ export default function Scene1Universe({
   // Fires immediately when press_and_hold.wav finishes: plays after_first_scene.wav + huge blast!
   const triggerBirthSequence = () => {
     if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
-    // Lock synchronously so holdEl.onended + rAF p>=1 can NEVER double-fire!
+    // Lock synchronously so onended + rAF p>=1 can NEVER double-fire!
     stageRef.current = 'birth';
     audioEngine.stopHoldZoom(true);
-    onStartMusic?.(); // Unlocks theme.mp3 for Scene 2 without playing it yet!
     holdingRef.current = false;
     setIsHolding(false);
     holdRef.current = 1;
@@ -163,8 +162,15 @@ export default function Scene1Universe({
       shakeWrapRef.current.style.transform = '';
     }
 
-    // Play after_first_scene.wav right at the dramatic blast!
-    audioEngine.playAfterFirstScene();
+    // Play after_first_scene.wav cleanly; start theme.mp3 ONLY when it finishes (zero overlap!)
+    let themeStarted = false;
+    const startThemeOnce = () => {
+      if (themeStarted || stageRef.current === 'portal') return;
+      themeStarted = true;
+      onStartThemeAfterBlast?.();
+    };
+    audioEngine.playAfterFirstScene(startThemeOnce);
+
     birthTimeRef.current = performance.now();
     setStage('birth');
 
@@ -182,8 +188,8 @@ export default function Scene1Universe({
     stageTimersRef.current.forEach(clearTimeout);
     stageTimersRef.current = [
       setTimeout(() => setStage('name'), reduced ? 500 : 2100),
-      // Always wait for after_first_scene.wav (4.8s) to wrap up before fading in theme.mp3!
-      setTimeout(() => onStartThemeAfterBlast?.(), 4400),
+      // Safety fallback only if WAV onended didn't fire (~5.4s > 4.809s duration)
+      setTimeout(startThemeOnce, 5400),
       setTimeout(() => setStage('moon'), reduced ? 1200 : 4900),
       setTimeout(() => setStage('line1'), reduced ? 2000 : 7200),
       setTimeout(() => setStage('line2'), reduced ? 4800 : 12200),
@@ -196,6 +202,7 @@ export default function Scene1Universe({
     if (stageRef.current !== 'dark' && stageRef.current !== 'ready') return;
     if (missedTimerRef.current) clearTimeout(missedTimerRef.current);
     setMissedTapCue(0);
+    onStartMusic?.(); // Unlocks Web Audio + decodes WAVs cleanly on the first touch
     holdingRef.current = true;
     setIsHolding(true);
     audioEngine.startHoldZoom(() => {

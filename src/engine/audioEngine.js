@@ -21,7 +21,16 @@ class AudioEngine {
     this.afterFirstFailed = false;
     this.jarBreakEl = null;
     this.jarBreakFailed = false;
+    // Web Audio decoded buffers for zero-latency, AbortError-free WAV playback!
+    this.buffers = { hold: null, afterFirst: null, jarBreak: null };
+    this.bufferLoading = { hold: false, afterFirst: false, jarBreak: false };
+    this.holdSource = null;
+    this.holdStartCtxTime = 0;
+    this.holdBufferDuration = 4.389;
+    this.afterFirstSource = null;
+    this.jarBreakSource = null;
     this.unlocked = false;
+    this.pausedForDoor = false; // strictly blocks theme.mp3 during 3-knock doorway even on tab switch
     this.ended = false; // true after Scene 9 final letter finishes so theme.mp3 stays off until Replay
     this.enabled = false;
     this.muted = false;
@@ -72,7 +81,7 @@ class AudioEngine {
       }
     }
 
-    // Preload custom scene SFX WAV files
+    // Preload HTML5 fallback elements for WAV SFX
     this.holdEl = this._createAudioEl(CONTENT.media.holdSoundPath, {
       loop: false,
       onError: () => {
@@ -91,33 +100,80 @@ class AudioEngine {
         this.jarBreakFailed = true;
       },
     });
+
+    // Also prefetch raw ArrayBuffers so Web Audio decoding happens immediately on first touch
+    this._rawBytes = {};
+    this._fetchRawBuffer('hold', CONTENT.media.holdSoundPath);
+    this._fetchRawBuffer('afterFirst', CONTENT.media.afterFirstSceneSoundPath);
+    this._fetchRawBuffer('jarBreak', CONTENT.media.jarBreaksSoundPath);
+  }
+
+  _fetchRawBuffer(key, path) {
+    if (!path || typeof fetch === 'undefined') return;
+    fetch(path)
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((ab) => {
+        if (!ab) return;
+        this._rawBytes[key] = ab;
+        if (this.ctx) this._decodeKey(key);
+      })
+      .catch(() => {
+        // Gracefully fall back to HTML5 <audio> element
+      });
+  }
+
+  _decodeKey(key) {
+    if (!this.ctx || this.buffers[key] || this.bufferLoading[key]) return;
+    const raw = this._rawBytes?.[key];
+    if (!raw) return;
+    this.bufferLoading[key] = true;
+    // Slice so raw bytes stay reusable if decode needs retrying
+    this.ctx
+      .decodeAudioData(raw.slice(0))
+      .then((decoded) => {
+        this.buffers[key] = decoded;
+        if (key === 'hold' && decoded.duration > 0) {
+          this.holdBufferDuration = decoded.duration;
+        }
+      })
+      .catch(() => {
+        // Keep HTML5 fallback alive
+      })
+      .finally(() => {
+        this.bufferLoading[key] = false;
+      });
   }
 
   /**
-   * Unlocks Web Audio + HTML5 elements on first real tap/hold so later sounds
-   * (theme.mp3 on Scene 2, after_first_scene.wav, jar_breaks.wav) work on iPhone Safari.
+   * Unlocks Web Audio + decodes prefetched WAV buffers + primes theme.mp3 ONLY.
+   * Never touches active SFX elements so zero AbortErrors or mutes can ever happen!
    */
   unlock() {
     this.preload();
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (ctx) {
+      this._decodeKey('hold');
+      this._decodeKey('afterFirst');
+      this._decodeKey('jarBreak');
+    }
     if (this.unlocked) return;
     this.unlocked = true;
 
-    // Only unlock elements that aren't actively playing right now
-    [this.musicEl, this.afterFirstEl, this.jarBreakEl].forEach((el) => {
-      if (!el || !el.paused) return;
+    // Prime ONLY the streaming theme.mp3 element once on first gesture for iPhone Safari
+    const el = this.musicEl;
+    if (el && el.paused && !this.musicFailed) {
       try {
         const prevVol = el.volume;
         el.muted = true;
         const p = el.play();
         if (p && typeof p.then === 'function') {
           p.then(() => {
-            if (el.muted) {
+            if (!this.enabled) {
               el.pause();
               el.currentTime = 0;
-              el.muted = false;
-              el.volume = prevVol;
             }
+            el.muted = false;
+            el.volume = prevVol;
           }).catch(() => {
             el.muted = false;
             el.volume = prevVol;
@@ -129,9 +185,9 @@ class AudioEngine {
           el.volume = prevVol;
         }
       } catch {
-        // Ignore unlock errors gracefully
+        // ignore
       }
-    });
+    }
   }
 
   ensureContext() {
@@ -213,6 +269,7 @@ class AudioEngine {
     }
     this.currentMusicVolume = 0;
     this.enabled = false;
+    this.pausedForDoor = false;
     this.ended = false;
     this.ducked = false;
     this.muted = false;
@@ -260,11 +317,23 @@ class AudioEngine {
 
   setPaused(isPaused) {
     if (!this.musicEl || this.musicFailed) return;
-    if (isPaused || this.ended) {
+    if (isPaused || this.ended || this.pausedForDoor) {
       this._fadeTo(0, 280, () => {
         this.musicEl?.pause();
       });
     } else if (this.enabled && !this.muted) {
+      this._startMusicElement();
+      this._fadeToTarget();
+    }
+  }
+
+  setPausedForDoor(flag) {
+    this.pausedForDoor = flag;
+    if (flag) {
+      this._fadeTo(0, 450, () => {
+        this.musicEl?.pause();
+      });
+    } else if (this.enabled && !this.muted && !this.ended) {
       this._startMusicElement();
       this._fadeToTarget();
     }
@@ -720,48 +789,98 @@ class AudioEngine {
   }
 
   /**
-   * Plays /music/press_and_hold.wav synced to star hold.
-   * Stops immediately on early release; falls back to Web Audio swell if WAV fails.
+   * Plays /music/press_and_hold.wav using Web Audio AudioBuffer (zero latency, zero AbortError!).
+   * Falls back cleanly to HTML5 <audio> if buffer isn't decoded yet.
    */
   startHoldZoom(onEnded) {
     if (!CONTENT.features.enableSubtleSfx || this.explicitlyMuted) return;
     this.preload();
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    this._stopHoldNodesOnly();
 
-    // Play press_and_hold.wav FIRST directly inside the user gesture for maximum iOS/browser reliability
+    // Prime theme.mp3 silently while decoding WAV buffers
+    this.unlock();
+
+    // 1. PREFERRED: zero-latency decoded Web Audio buffer
+    if (ctx && this.buffers.hold) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = this.buffers.hold;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.95, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        this.holdSource = src;
+        this.holdStartCtxTime = ctx.currentTime;
+        this.holdBufferDuration = this.buffers.hold.duration || 4.389;
+        src.onended = () => {
+          if (this.holdSource === src) {
+            this.holdSource = null;
+            onEnded?.();
+          }
+        };
+        src.start(0);
+        return;
+      } catch {
+        this.holdSource = null;
+      }
+    }
+
+    // 2. FALLBACK: HTML5 <audio> (NEVER permanently kill on AbortError!)
     if (this.holdEl && !this.holdFailed) {
       try {
         this.holdEl.muted = false;
         this.holdEl.onended = () => {
           onEnded?.();
         };
-        this.holdEl.pause();
         this.holdEl.currentTime = 0;
         this.holdEl.volume = 0.95;
         const p = this.holdEl.play();
         if (p && typeof p.catch === 'function') {
-          p.catch(() => {
-            this.holdFailed = true;
+          p.catch((err) => {
+            if (err && err.name === 'AbortError') return; // normal on quick tap release!
             this._startSynthHoldZoom();
           });
         }
-        // Unlock secondary tracks silently right after starting the hold sound
-        this.unlock();
         return;
       } catch {
-        this.holdFailed = true;
+        // fall through to synth swell
       }
     }
 
-    this.unlock();
     this._startSynthHoldZoom();
   }
 
   getHoldProgress(fallbackPct) {
-    if (this.holdEl && !this.holdFailed && !this.holdEl.paused && this.holdEl.duration > 0) {
+    if (this.holdSource && this.ctx && this.holdBufferDuration > 0) {
+      return Math.min(1, Math.max(0, (this.ctx.currentTime - this.holdStartCtxTime) / this.holdBufferDuration));
+    }
+    if (this.holdEl && !this.holdFailed && !this.holdEl.paused && this.holdEl.readyState >= 2 && this.holdEl.duration > 0) {
       return Math.min(1, this.holdEl.currentTime / this.holdEl.duration);
     }
     return fallbackPct;
+  }
+
+  _stopHoldNodesOnly() {
+    if (this.holdSource) {
+      try {
+        this.holdSource.onended = null;
+        this.holdSource.stop();
+        this.holdSource.disconnect();
+      } catch {
+        // already stopped
+      }
+      this.holdSource = null;
+    }
+    if (this.holdEl) {
+      try {
+        this.holdEl.onended = null;
+        this.holdEl.pause();
+        this.holdEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
   }
 
   _startSynthHoldZoom() {
@@ -848,16 +967,12 @@ class AudioEngine {
   }
 
   stopHoldZoom(burstPayoff = false) {
-    if (this.holdEl && !this.holdFailed) {
-      try {
-        this.holdEl.onended = null;
-        if (!burstPayoff) {
-          this.holdEl.pause();
-          this.holdEl.currentTime = 0;
-        }
-      } catch {
-        // Ignore stop errors
-      }
+    if (!burstPayoff) {
+      this._stopHoldNodesOnly();
+    } else if (this.holdSource) {
+      // Let last natural millisecond finish cleanly on peak burst
+      this.holdSource.onended = null;
+      this.holdSource = null;
     }
 
     const n = this.holdZoomNodes;
@@ -890,29 +1005,81 @@ class AudioEngine {
 
   /**
    * Plays /music/after_first_scene.wav right after the opening hold finishes & blasts.
+   * Calls onEnded cleanly when the sound truly finishes so theme.mp3 NEVER overlaps it!
    */
-  playAfterFirstScene() {
-    if (this.explicitlyMuted) return;
+  playAfterFirstScene(onEnded) {
+    if (this.explicitlyMuted) {
+      onEnded?.();
+      return;
+    }
     this.preload();
+    this.stopAfterFirstScene();
+    const ctx = this.ensureContext();
+    let fired = false;
+    const done = () => {
+      if (fired) return;
+      fired = true;
+      onEnded?.();
+    };
+
+    // 1. PREFERRED: zero-latency decoded Web Audio buffer
+    if (ctx && this.buffers.afterFirst) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = this.buffers.afterFirst;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.92, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        this.afterFirstSource = src;
+        src.onended = () => {
+          if (this.afterFirstSource === src) this.afterFirstSource = null;
+          done();
+        };
+        src.start(0);
+        return;
+      } catch {
+        this.afterFirstSource = null;
+      }
+    }
+
+    // 2. FALLBACK: HTML5 <audio>
     if (this.afterFirstEl && !this.afterFirstFailed) {
       try {
         this.afterFirstEl.muted = false;
-        this.afterFirstEl.pause();
+        this.afterFirstEl.onended = done;
         this.afterFirstEl.currentTime = 0;
-        this.afterFirstEl.volume = 0.9;
+        this.afterFirstEl.volume = 0.92;
         const p = this.afterFirstEl.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (p && typeof p.catch === 'function') {
+          p.catch((err) => {
+            if (err && err.name === 'AbortError') return;
+            done();
+          });
+        }
         return;
       } catch {
-        this.afterFirstFailed = true;
+        // fall through
       }
     }
     this.playSoftChime(523.25);
+    setTimeout(done, 1600);
   }
 
   stopAfterFirstScene() {
+    if (this.afterFirstSource) {
+      try {
+        this.afterFirstSource.onended = null;
+        this.afterFirstSource.stop();
+        this.afterFirstSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.afterFirstSource = null;
+    }
     if (this.afterFirstEl) {
       try {
+        this.afterFirstEl.onended = null;
         this.afterFirstEl.pause();
         this.afterFirstEl.currentTime = 0;
       } catch {
@@ -923,32 +1090,63 @@ class AudioEngine {
 
   /**
    * Plays /music/jar_breaks.wav (4.719s) synced with the empty jar crack + shatter finale.
-   * Returns true if the real WAV started cleanly so synthetic ticks stay muted.
    */
   playJarBreakSound() {
     if (this.explicitlyMuted) return false;
     this.preload();
+    this.stopJarBreakSound();
+    const ctx = this.ensureContext();
+
+    if (ctx && this.buffers.jarBreak) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = this.buffers.jarBreak;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.95, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        this.jarBreakSource = src;
+        src.onended = () => {
+          if (this.jarBreakSource === src) this.jarBreakSource = null;
+        };
+        src.start(0);
+        return true;
+      } catch {
+        this.jarBreakSource = null;
+      }
+    }
+
     if (this.jarBreakEl && !this.jarBreakFailed) {
       try {
         this.jarBreakEl.muted = false;
-        this.jarBreakEl.pause();
         this.jarBreakEl.currentTime = 0;
         this.jarBreakEl.volume = 0.92;
         const p = this.jarBreakEl.play();
         if (p && typeof p.catch === 'function') {
-          p.catch(() => {
+          p.catch((err) => {
+            if (err && err.name === 'AbortError') return;
             this.jarBreakFailed = true;
           });
         }
         return true;
       } catch {
-        this.jarBreakFailed = true;
+        // ignore
       }
     }
     return false;
   }
 
   stopJarBreakSound() {
+    if (this.jarBreakSource) {
+      try {
+        this.jarBreakSource.onended = null;
+        this.jarBreakSource.stop();
+        this.jarBreakSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.jarBreakSource = null;
+    }
     if (this.jarBreakEl) {
       try {
         this.jarBreakEl.pause();
